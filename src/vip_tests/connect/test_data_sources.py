@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
 from pytest_bdd import given, scenario, then, when
 
+from vip import attest
 from vip_tests.helpers import check_data_source_connectivity
 
 
@@ -16,7 +16,7 @@ def test_data_sources_reachable():
 @given("external data sources are configured in vip.toml")
 def data_sources_configured(data_sources):
     if not data_sources:
-        pytest.skip("No data sources configured in vip.toml")
+        attest.not_applicable("No data sources configured in vip.toml")
 
 
 @when("I test connectivity to each data source", target_fixture="ds_results")

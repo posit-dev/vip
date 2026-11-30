@@ -7,6 +7,7 @@ import pathlib
 import pytest
 from pytest_bdd import given, scenario, then, when
 
+from vip import attest
 from vip_tests.connect.conftest import _make_tar_gz
 from vip_tests.helpers import pm_url_in_log_lines
 
@@ -24,7 +25,7 @@ def test_pm_is_default_repo():
 @given("Package Manager is configured in vip.toml")
 def pm_configured(vip_config):
     if not vip_config.package_manager.is_configured:
-        pytest.skip("Package Manager is not configured")
+        attest.not_applicable("Package Manager is not configured")
 
 
 @when(
@@ -60,7 +61,7 @@ def r_repo_present(server_settings):
         # Broader search: look for any string value that looks like a URL.
         url_values = [v for v in _string_values(server_settings) if v.startswith("http")]
         if not url_values:
-            pytest.skip(
+            attest.unproven(
                 "Connect server settings do not include a recognizable R repository URL. "
                 "This field may not be exposed on this Connect version."
             )
