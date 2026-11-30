@@ -1,8 +1,9 @@
-"""Selftests for performance test step skip-path behavior.
+"""Selftests for performance and config-hygiene skip-path behavior.
 
-Covers:
-- test_login_load_times: pre-connect errors are converted to pytest.skip
-- test_user_simulation: simulate_pm skips when PM token is missing
+Covers the guards in ``vip_tests.performance.conftest`` and
+``vip_tests.config_hygiene.conftest``. They live in conftest modules, not the
+step files, because importing a pytest-bdd step module from a test body can
+raise ``IndexError`` (see AGENTS.md).
 """
 
 from __future__ import annotations
@@ -12,6 +13,12 @@ import pytest
 
 from vip.attest import UNPROVEN_SENTINEL
 from vip.config import PackageManagerConfig, PerformanceConfig, VIPConfig
+from vip_tests.config_hygiene.conftest import require_config_file
+from vip_tests.performance.conftest import (
+    measure_login_page,
+    require_pm_token,
+    require_pm_url_and_token,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -29,23 +36,22 @@ def _make_config(**pm_kwargs) -> VIPConfig:
 
 
 class TestLoginLoadTimeSkips:
-    """measure_load_time should skip (not fail) on pre-connect transport errors."""
+    """measure_login_page should skip (not fail) on pre-connect transport errors."""
 
     def _run_measure(self, monkeypatch, exc, product="Connect"):
         """Invoke measure_load_time with httpx.get patched to raise *exc*."""
-        import vip_tests.performance.test_login_load_times as mod
 
         def _raise(*_a, **_kw):
             raise exc
 
-        monkeypatch.setattr("vip_tests.performance.test_login_load_times.httpx.get", _raise)
+        monkeypatch.setattr("vip_tests.performance.conftest.httpx.get", _raise)
         pc = PerformanceConfig()
         cfg = VIPConfig()
         # Set a non-empty URL so is_configured is True (enabled defaults to True).
         cfg.connect.url = "http://connect.example.com"
 
         with pytest.raises(pytest.skip.Exception) as exc_info:
-            mod.measure_load_time(product, cfg, pc)
+            measure_login_page(product, cfg, pc)
         return exc_info.value.msg
 
     def test_proxy_error_skips(self, monkeypatch):
@@ -80,58 +86,34 @@ class TestLoginLoadTimeSkips:
 
 
 class TestSimulatePmTokenGuard:
-    """simulate_pm should skip when package_manager.token is falsy."""
+    """require_pm_url_and_token should skip when package_manager.token is falsy."""
 
-    # Derive from config defaults so the tests stay decoupled: if load_user_counts
-    # ever changes, _check_user_count fires with the first valid count rather than
-    # skipping before the token/URL guard and silently regressing coverage.
-    _VALID_USERS = PerformanceConfig().load_user_counts[0]
-
-    def _run_simulate_pm(self, token: str, url: str = "http://pm.example.com"):
-        """Call simulate_pm with a config built from *token* and *url*."""
-        import vip_tests.performance.test_user_simulation as mod
-
+    def _run_guard(self, token: str, url: str = "http://pm.example.com"):
+        """Call the guard with a config built from *token* and *url*."""
         cfg = _make_config(url=url, token=token)
-        pc = PerformanceConfig()
 
         with pytest.raises(pytest.skip.Exception) as exc_info:
-            mod.simulate_pm(
-                users=self._VALID_USERS,
-                vip_config=cfg,
-                performance_config=pc,
-                vip_verbose=False,
-            )
+            require_pm_url_and_token(cfg.package_manager)
         return exc_info.value.msg
 
     def test_empty_token_skips(self):
-        msg = self._run_simulate_pm(token="")
+        msg = self._run_guard(token="")
         assert "token" in msg.lower()
 
     def test_missing_token_is_classified_unproven(self):
-        assert self._run_simulate_pm(token="").startswith(UNPROVEN_SENTINEL)
+        assert self._run_guard(token="").startswith(UNPROVEN_SENTINEL)
 
     def test_skip_message_mentions_package_manager(self):
-        msg = self._run_simulate_pm(token="")
+        msg = self._run_guard(token="")
         assert "package manager" in msg.lower()
 
     def test_no_url_skips_before_token_check(self):
         """URL guard fires before token guard when both are missing."""
-        import vip_tests.performance.test_user_simulation as mod
-
-        cfg = _make_config(url="", token="")
-        pc = PerformanceConfig()
-
-        with pytest.raises(pytest.skip.Exception) as exc_info:
-            mod.simulate_pm(
-                users=self._VALID_USERS,
-                vip_config=cfg,
-                performance_config=pc,
-                vip_verbose=False,
-            )
-        # simulate_pm checks URL first, so the message should name the URL.
-        assert "url" in exc_info.value.msg.lower()
+        msg = self._run_guard(url="", token="")
+        # The URL is checked first, so the message should name the URL.
+        assert "url" in msg.lower()
         # A missing URL means the product is not configured: not_applicable, no sentinel.
-        assert not exc_info.value.msg.startswith(UNPROVEN_SENTINEL)
+        assert not msg.startswith(UNPROVEN_SENTINEL)
 
 
 # ---------------------------------------------------------------------------
@@ -140,19 +122,16 @@ class TestSimulatePmTokenGuard:
 
 
 class TestLoadPmTokenGuard:
-    """load_test_pm reports a missing token as unproven."""
+    """require_pm_token reports a missing token as unproven."""
 
     def test_missing_token_is_classified_unproven(self):
-        import vip_tests.performance.test_load as mod
-
-        pc = PerformanceConfig()
+        cfg = _make_config(url="http://pm.example.com", token="")
         with pytest.raises(pytest.skip.Exception) as exc_info:
-            mod.load_test_pm(
-                users=pc.load_user_counts[0],
-                vip_config=_make_config(url="http://pm.example.com", token=""),
-                performance_config=pc,
-            )
+            require_pm_token(cfg.package_manager)
         assert exc_info.value.msg.startswith(UNPROVEN_SENTINEL)
+
+    def test_present_token_does_not_skip(self):
+        require_pm_token(_make_config(url="http://pm.example.com", token="t").package_manager)
 
 
 # ---------------------------------------------------------------------------
@@ -164,15 +143,11 @@ class TestSecretsConfigFileMissing:
     """A missing config file means the hygiene check could not run: unproven."""
 
     def test_missing_config_file_is_classified_unproven(self, tmp_path):
-        import vip_tests.config_hygiene.test_secrets as mod
-
-        class _Config:
-            def getoption(self, *_a, **_kw):
-                return str(tmp_path / "absent.toml")
-
-        class _Request:
-            config = _Config()
-
         with pytest.raises(pytest.skip.Exception) as exc_info:
-            mod.config_file_exists(_Request())
+            require_config_file(str(tmp_path / "absent.toml"))
         assert exc_info.value.msg.startswith(UNPROVEN_SENTINEL)
+
+    def test_existing_config_file_is_returned(self, tmp_path):
+        p = tmp_path / "vip.toml"
+        p.write_text("", encoding="utf-8")
+        assert require_config_file(str(p)) == p

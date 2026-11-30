@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import os
 import re
-from pathlib import Path
 
 from pytest_bdd import given, scenario, then, when
 
 from vip import attest
+from vip_tests.config_hygiene.conftest import require_config_file
 
 
 @scenario("test_secrets.feature", "API keys are not stored in the VIP config file")
@@ -24,10 +24,7 @@ def test_api_key_from_env():
 @given("a VIP configuration file is in use", target_fixture="config_path")
 def config_file_exists(request):
     config_option = request.config.getoption("--vip-config", default=None)
-    p = Path(config_option) if config_option else Path("vip.toml")
-    if not p.exists():
-        attest.unproven("No VIP configuration file found")
-    return p
+    return require_config_file(config_option)
 
 
 @when("I inspect the configuration file contents", target_fixture="config_text")

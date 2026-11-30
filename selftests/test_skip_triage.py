@@ -22,13 +22,14 @@ _SRC = Path(__file__).resolve().parent.parent / "src" / "vip_tests"
 # Files whose every skip has been deliberately classified. Growing this list
 # is the point; see #616.
 TRIAGED_FILES = [
+    "config_hygiene/conftest.py",
     "config_hygiene/test_secrets.py",
     "connect/test_content_deploy.py",
     "connect/test_email.py",
     "cross_product/test_resources.py",
     "cross_product/test_ssl.py",
+    "performance/conftest.py",
     "performance/test_load.py",
-    "performance/test_login_load_times.py",
     "performance/test_package_install_speed.py",
     "performance/test_resource_usage.py",
     "performance/test_user_simulation.py",
