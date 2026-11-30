@@ -49,6 +49,7 @@ from playwright.sync_api import Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pytest_bdd import given, scenario, then, when
 
+from vip.clients.workbench_pages import Homepage, NewSessionDialog
 from vip.config import VIPConfig
 from vip_tests.workbench.chronicle_probe import TOKEN_NO_DATA, TOKEN_OK, raw_chunk_probe_expr
 from vip_tests.workbench.conftest import (
@@ -62,7 +63,7 @@ from vip_tests.workbench.conftest import (
     workbench_login,
 )
 from vip_tests.workbench.exec import rstudio_eval
-from vip_tests.workbench.pages import Homepage, NewSessionDialog, RStudioSession
+from vip_tests.workbench.pages import RStudioSession
 
 pytestmark = pytest.mark.order(60)
 

@@ -404,7 +404,7 @@ class _FakeLocator:
         # The fake models an already-authenticated homepage, so the Posit logo
         # (the "logged in" marker _complete_sso_if_needed checks) is visible;
         # nothing else is.
-        from vip_tests.workbench.pages import Homepage
+        from vip.clients.workbench_pages import Homepage
 
         return self._selector == Homepage.POSIT_LOGO
 
@@ -414,7 +414,7 @@ class _FakeLocator:
         return None
 
     def wait_for(self, *, state=None, timeout=None):
-        from vip_tests.workbench.pages import Homepage
+        from vip.clients.workbench_pages import Homepage
 
         # The Posit logo is the authenticated-homepage marker (see is_visible);
         # _complete_sso_if_needed now wait_for()s it rather than snapshotting,
@@ -467,7 +467,7 @@ class _FakeHomepage:
         return _FakeLocator(self, selector)
 
     def _click(self, selector, timeout=None):
-        from vip_tests.workbench.pages import Homepage
+        from vip.clients.workbench_pages import Homepage
 
         prefix = "[aria-label='select "
         if selector.startswith(prefix):
@@ -520,8 +520,8 @@ def test_quit_vip_sessions_via_ui_counts_persisting_session_once():
 
 
 def test_quit_vip_sessions_via_ui_clicks_present_dialog_with_normal_timeout():
+    from vip.clients.workbench_pages import Homepage
     from vip_tests.workbench.conftest import TIMEOUT_QUICK, _quit_vip_sessions_via_ui
-    from vip_tests.workbench.pages import Homepage
 
     page = _FakeHomepage(
         ["VIP one - gw0-1"],
@@ -581,7 +581,7 @@ class _SsoFakePage:
         self.sso_clicked = False
 
     def locator(self, selector):
-        from vip_tests.workbench.pages import Homepage, LoginPage
+        from vip.clients.workbench_pages import Homepage, LoginPage
 
         if selector == Homepage.POSIT_LOGO:
             return _SsoFakeLocator(lambda: self._logo_visible)
@@ -696,7 +696,7 @@ class _HydrationRacePage:
         self.logo = _DelayedLogoLocator()
 
     def locator(self, selector):
-        from vip_tests.workbench.pages import Homepage
+        from vip.clients.workbench_pages import Homepage
 
         if selector == Homepage.POSIT_LOGO:
             return self.logo

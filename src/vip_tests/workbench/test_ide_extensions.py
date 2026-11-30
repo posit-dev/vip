@@ -23,6 +23,7 @@ from playwright.sync_api import Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pytest_bdd import given, scenario, then, when
 
+from vip.clients.workbench_pages import Homepage, NewSessionDialog
 from vip.config import VIPConfig
 from vip_tests.workbench.conftest import (
     _IDE_MARKERS,
@@ -38,13 +39,7 @@ from vip_tests.workbench.conftest import (
     unique_session_name,
     workbench_login,
 )
-from vip_tests.workbench.pages import (
-    Homepage,
-    JupyterLabSession,
-    NewSessionDialog,
-    PositronSession,
-    VSCodeSession,
-)
+from vip_tests.workbench.pages import JupyterLabSession, PositronSession, VSCodeSession
 
 pytestmark = pytest.mark.order(90)
 

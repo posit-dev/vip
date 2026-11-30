@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 from playwright.sync_api import Locator, Page, Response, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from vip_tests.workbench.pages import NewSessionDialog
+from vip.clients.workbench_pages import NewSessionDialog
 from vip_tests.workbench.timeouts import TIMEOUT_DIALOG, TIMEOUT_QUICK, TIMEOUT_SESSION_START
 
 logger = logging.getLogger(__name__)

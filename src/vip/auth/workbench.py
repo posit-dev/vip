@@ -142,6 +142,10 @@ def _click_workbench_oidc_confirm(page: Page) -> bool:
 
 _LOGIN_KEYWORDS = ("sign-in", "login", "auth-sign-in", "/saml/acs")
 
+# URL fragments that mark a Workbench sign-in or IdP page when deciding whether a
+# navigation landed on the homepage; shared by vip.workbench_ui and the test login helper.
+HOMEPAGE_LOGIN_KEYWORDS = ("sign-in", "login", "auth")
+
 
 def _on_login_page(url: str, keywords: tuple[str, ...] = _LOGIN_KEYWORDS) -> bool:
     """Return True if *url* looks like a login page or an in-flight auth callback.

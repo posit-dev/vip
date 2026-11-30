@@ -13,11 +13,11 @@ import pytest
 from playwright.sync_api import Page, expect
 from pytest_bdd import given, scenario, then, when
 
+from vip.clients.workbench_pages import Homepage, parse_workbench_version
 from vip.version import ProductVersion
 from vip_tests.workbench.conftest import (
     TIMEOUT_PAGE_LOAD,
 )
-from vip_tests.workbench.pages import Homepage, parse_workbench_version
 
 # Read-only homepage check; no session is launched. Order it with the other
 # lightweight homepage reads rather than the session-launching tests.

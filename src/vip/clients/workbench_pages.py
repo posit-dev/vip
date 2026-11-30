@@ -1,6 +1,11 @@
-"""Homepage selectors.
+"""Workbench homepage and login page selectors.
 
-Mirrors: rstudio-pro/e2e/pages/homepage.page.ts
+Framework code shared by ``vip.workbench_ui`` (the session-cleanup sweep behind
+``vip cleanup --workbench-url``) and the Workbench product tests, so there is one
+copy of the selectors, including the version-specific variants such as
+``Homepage_2026_05``.
+
+Mirrors: rstudio-pro/e2e/pages/homepage.page.ts and login.page.ts
 """
 
 from __future__ import annotations
@@ -365,3 +370,14 @@ def get_new_session_dialog_close_strategy(
     return _resolve_by_version(
         version, _NEW_SESSION_DIALOG_CLOSE_STRATEGIES, _close_dialog_via_cancel_button
     )
+
+
+class LoginPage:
+    """Selectors for the Workbench login page."""
+
+    USERNAME = "#username"
+    PASSWORD = "#password"
+    BUTTON = "#signinbutton"
+    STAY_SIGNED_IN = "#staySignedIn"
+    ERROR_PANEL = "#errorpanel"
+    ERROR_TEXT = "#errortext"

@@ -16,6 +16,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pytest_bdd import given, scenario, then, when
 
 from vip import attest
+from vip.clients.workbench_pages import Homepage, NewSessionDialog
 from vip_tests.workbench.conftest import (
     TIMEOUT_CLEANUP,
     TIMEOUT_CODE_EXEC,
@@ -30,9 +31,7 @@ from vip_tests.workbench.conftest import (
 )
 from vip_tests.workbench.exec import ensure_positron_console, rstudio_eval
 from vip_tests.workbench.pages import (
-    Homepage,
     JupyterLabSession,
-    NewSessionDialog,
     PositronSession,
     RStudioSession,
     VSCodeSession,

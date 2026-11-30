@@ -13,7 +13,7 @@ from playwright.sync_api import Locator, Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from vip import attest
-from vip_tests.workbench.pages import Homepage
+from vip.clients.workbench_pages import Homepage
 from vip_tests.workbench.timeouts import (
     _SESSION_POLL_INTERVAL,
     TERMINAL_SESSION_FAILURE_STATES,
