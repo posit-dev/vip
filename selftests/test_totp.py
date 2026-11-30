@@ -17,6 +17,14 @@ class TestValidateSecret:
         with pytest.raises(AuthConfigError, match=ENV_VAR):
             validate_secret("not-valid-base32-!!!")
 
+    def test_seed_shorter_than_80_bits_raises(self):
+        # 8 base32 characters decode to 40 bits.
+        with pytest.raises(AuthConfigError, match="at least 80 bits"):
+            validate_secret("JBSWY3DP")
+
+    def test_160_bit_seed_passes(self):
+        validate_secret("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
+
     def test_empty_string_raises(self):
         with pytest.raises(AuthConfigError, match=ENV_VAR):
             validate_secret("")
@@ -39,8 +47,11 @@ class TestGetCode:
         assert len(code) == 6
 
     def test_env_set_matches_pyotp_reference(self, monkeypatch):
-        """Code returned must match pyotp.TOTP(seed).now() for the same instant."""
+        """Code returned must match RefTOTP(seed).now() for the same instant."""
         import pyotp
+
+        class RefTOTP(pyotp.TOTP):
+            min_secret_length_bits = 80
 
         seed = "JBSWY3DPEHPK3PXP"
         monkeypatch.setenv(ENV_VAR, seed)
@@ -50,9 +61,9 @@ class TestGetCode:
         # Take two readings close together; one of them must match the
         # reference computed in the same window. (A 30-second tick boundary
         # between calls would make a single comparison flaky.)
-        ref_before = pyotp.TOTP(seed).now()
+        ref_before = RefTOTP(seed).now()
         code = get_code()
-        ref_after = pyotp.TOTP(seed).now()
+        ref_after = RefTOTP(seed).now()
         assert code in {ref_before, ref_after}
 
     def test_env_unset_calls_input(self, monkeypatch):

@@ -17,6 +17,17 @@ from vip.errors import AuthConfigError
 ENV_VAR = "VIP_TEST_TOTP_SECRET"
 
 
+class _IdpSeedTOTP(pyotp.TOTP):
+    """TOTP that accepts the seed lengths identity providers actually issue.
+
+    pyotp 2.12 rejects seeds under 112 bits, but the seed is issued by the IdP,
+    not chosen by VIP, and common IdPs hand out 80-bit (16 character) seeds.
+    Keep accepting those; anything shorter is still rejected.
+    """
+
+    min_secret_length_bits = 80
+
+
 def validate_secret(secret: str) -> None:
     """Raise AuthConfigError if *secret* is not a usable base32 TOTP seed.
 
@@ -26,7 +37,7 @@ def validate_secret(secret: str) -> None:
     if not secret:
         raise AuthConfigError(f"{ENV_VAR} is set but empty")
     try:
-        pyotp.TOTP(secret).now()
+        _IdpSeedTOTP(secret).now()
     except Exception as exc:
         raise AuthConfigError(f"{ENV_VAR} is not a valid base32 TOTP seed: {exc}") from exc
 
@@ -39,5 +50,5 @@ def get_code(prompt: str = ">>> Enter your verification code: ") -> str:
     """
     secret = os.environ.get(ENV_VAR, "").strip()
     if secret:
-        return pyotp.TOTP(secret).now()
+        return _IdpSeedTOTP(secret).now()
     return input(prompt).strip()
