@@ -10,20 +10,25 @@ from vip.totp import ENV_VAR, validate_secret
 
 class TestValidateSecret:
     def test_valid_base32_passes(self):
-        # Canonical pyotp example seed, valid base32.
-        validate_secret("JBSWY3DPEHPK3PXP")
+        # 32 base32 characters decode to 160 bits.
+        validate_secret("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
 
     def test_invalid_base32_raises_auth_config_error(self):
         with pytest.raises(AuthConfigError, match=ENV_VAR):
             validate_secret("not-valid-base32-!!!")
 
-    def test_seed_shorter_than_80_bits_raises(self):
-        # 8 base32 characters decode to 40 bits.
-        with pytest.raises(AuthConfigError, match="at least 80 bits"):
-            validate_secret("JBSWY3DP")
+    def test_80_bit_seed_is_rejected_with_actionable_message(self):
+        # 16 base32 characters decode to 80 bits, which pyotp 2.12 refuses.
+        with pytest.raises(AuthConfigError) as exc_info:
+            validate_secret("JBSWY3DPEHPK3PXP")
+        message = str(exc_info.value)
+        assert "VIP_TEST_TOTP_SECRET" in message
+        assert "at least 112 bits" in message
+        assert "23 base32 characters" in message
 
-    def test_160_bit_seed_passes(self):
-        validate_secret("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
+    def test_112_bit_seed_passes(self):
+        # 23 base32 characters decode to 14 bytes, exactly 112 bits.
+        validate_secret("JBSWY3DPEHPK3PXPJBSWY3D")
 
     def test_empty_string_raises(self):
         with pytest.raises(AuthConfigError, match=ENV_VAR):
@@ -32,7 +37,7 @@ class TestValidateSecret:
 
 class TestGetCode:
     def test_env_set_returns_generated_code(self, monkeypatch):
-        monkeypatch.setenv(ENV_VAR, "JBSWY3DPEHPK3PXP")
+        monkeypatch.setenv(ENV_VAR, "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
 
         # input() must not be called when env is set.
         monkeypatch.setattr(
@@ -47,13 +52,10 @@ class TestGetCode:
         assert len(code) == 6
 
     def test_env_set_matches_pyotp_reference(self, monkeypatch):
-        """Code returned must match RefTOTP(seed).now() for the same instant."""
+        """Code returned must match pyotp.TOTP(seed).now() for the same instant."""
         import pyotp
 
-        class RefTOTP(pyotp.TOTP):
-            min_secret_length_bits = 80
-
-        seed = "JBSWY3DPEHPK3PXP"
+        seed = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
         monkeypatch.setenv(ENV_VAR, seed)
 
         from vip.totp import get_code
@@ -61,9 +63,9 @@ class TestGetCode:
         # Take two readings close together; one of them must match the
         # reference computed in the same window. (A 30-second tick boundary
         # between calls would make a single comparison flaky.)
-        ref_before = RefTOTP(seed).now()
+        ref_before = pyotp.TOTP(seed).now()
         code = get_code()
-        ref_after = RefTOTP(seed).now()
+        ref_after = pyotp.TOTP(seed).now()
         assert code in {ref_before, ref_after}
 
     def test_env_unset_calls_input(self, monkeypatch):

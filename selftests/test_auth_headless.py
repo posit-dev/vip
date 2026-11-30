@@ -72,7 +72,7 @@ class TestStartHeadlessAuthValidation:
         """A valid seed must not block startup. Stub Playwright so the
         test asserts only that validation does not raise.
         """
-        monkeypatch.setenv("VIP_TEST_TOTP_SECRET", "JBSWY3DPEHPK3PXP")
+        monkeypatch.setenv("VIP_TEST_TOTP_SECRET", "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
 
         # Stub Playwright so we can exercise validation without a browser.
         from playwright.sync_api import TimeoutError as PlaywrightTimeoutError

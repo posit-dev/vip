@@ -295,7 +295,7 @@ Configuration is in `vip.toml` (see `vip.toml.example` for the template). Secret
 -   `VIP_TEST_USERNAME`
 -   `VIP_TEST_PASSWORD`
 -   `VIP_TEST_USERNAME_PER_WORKER` — set to `1` to give each xdist worker its own Workbench account, `<username>-gw<N>`, sharing the configured password. Workbench refuses a repeat sign-in by one user within `auth-sign-in-throttle-seconds` (5 s by default), which parallel workers sharing an account hit as "Temporary server error". The accounts must already exist; `workbench-smoke.yml` creates them. Serial runs ignore it
--   `VIP_TEST_TOTP_SECRET` — optional base32 TOTP seed used by `--headless-auth` to auto-fill MFA codes for a dedicated test service account. **Equivalent to bypassing 2FA — never use a personal account's seed.**
+-   `VIP_TEST_TOTP_SECRET` — optional base32 TOTP seed (at least 112 bits after decoding, i.e. 23 or more base32 characters; a shorter seed is rejected) used by `--headless-auth` to auto-fill MFA codes for a dedicated test service account. **Equivalent to bypassing 2FA — never use a personal account's seed.**
 
 The plugin loads config via `--vip-config` or defaults to `./vip.toml`. If no config file exists, all product tests are skipped.
 
