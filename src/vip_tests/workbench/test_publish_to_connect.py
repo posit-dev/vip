@@ -30,12 +30,12 @@ from vip.clients.workbench_pages import Homepage, NewSessionDialog
 from vip.output import info
 from vip_tests.workbench.conftest import (
     TIMEOUT_DIALOG,
-    TIMEOUT_IDE_LOAD,
     TIMEOUT_QUICK,
     TIMEOUT_SESSION_START,
     assert_homepage_loaded,
     join_session,
     unique_session_name,
+    wait_for_vscode_load,
     workbench_login,
 )
 from vip_tests.workbench.exec import ExecError, terminal_run
@@ -314,14 +314,7 @@ def open_vscode_session(page: Page, publish_context: dict):
     # Wait for Active, then navigate into the session.
     join_session(page, session_name)
 
-    # Wait for VS Code to load.
-    try:
-        page.locator(VSCodeSession.WORKBENCH).wait_for(state="visible", timeout=TIMEOUT_IDE_LOAD)
-    except PlaywrightTimeoutError:
-        attest.not_applicable(
-            "VS Code did not load within timeout — "
-            "the IDE may not be installed on this Workbench instance"
-        )
+    wait_for_vscode_load(page)
 
 
 @when("the user deploys the Python Shiny app via the terminal")
