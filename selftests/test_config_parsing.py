@@ -305,19 +305,19 @@ class TestLoadConfigValidation:
 
     def test_ca_bundle_missing_file_raises(self, tmp_toml, tmp_path):
         missing = tmp_path / "missing.pem"
-        path = tmp_toml(f'[tls]\nca_bundle = "{missing}"\n')
+        path = tmp_toml(f"[tls]\nca_bundle = '{missing}'\n")
         with pytest.raises(ValueError, match=r"\[tls\] ca_bundle path does not exist"):
             load_config(path)
 
     def test_ca_bundle_directory_raises(self, tmp_toml, tmp_path):
-        path = tmp_toml(f'[tls]\nca_bundle = "{tmp_path}"\n')
+        path = tmp_toml(f"[tls]\nca_bundle = '{tmp_path}'\n")
         with pytest.raises(ValueError, match="not a file"):
             load_config(path)
 
     def test_ca_bundle_existing_file_accepted(self, tmp_toml, tmp_path):
         bundle = tmp_path / "ca.pem"
         bundle.write_text("x", encoding="utf-8")
-        cfg = load_config(tmp_toml(f'[tls]\nca_bundle = "{bundle}"\n'))
+        cfg = load_config(tmp_toml(f"[tls]\nca_bundle = '{bundle}'\n"))
         assert cfg.ca_bundle == bundle
 
     def test_negative_cert_expiry_warning_days_raises(self, tmp_toml):
