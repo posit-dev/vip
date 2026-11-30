@@ -20,6 +20,7 @@ import pytest
 from playwright.sync_api import Page, expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
+from vip import attest
 from vip.config import VIPConfig
 from vip.version import ProductVersion
 from vip_tests.package_manager.pages import (
@@ -129,7 +130,7 @@ def _find_ui_target(pm_client, ecosystem: str) -> tuple[dict[str, str], list[str
 @given("the Package Manager web UI is reachable")
 def ui_reachable(pm_client):
     if pm_client is None:
-        pytest.skip("Package Manager is not configured")
+        attest.not_applicable("Package Manager is not configured")
     status = pm_client.health()
     assert status < 400, f"Package Manager returned HTTP {status}"
 
@@ -149,8 +150,8 @@ def ui_target(pm_client, ecosystem: str) -> dict[str, str]:
     # these scenarios describe the same deployment in the same run, so the two
     # modules must not explain one fact two different ways. Keep them in sync.
     if not candidates:
-        pytest.skip(f"No {ecosystem} repository configured in Package Manager")
-    pytest.skip(
+        attest.not_applicable(f"No {ecosystem} repository configured in Package Manager")
+    return attest.unproven(
         f"{ecosystem} {eco.get('noun', 'package')} {eco['package']!r} not available "
         f"in any of {candidates} — repo may not be synced yet"
     )
@@ -178,7 +179,7 @@ def _skip_if_homepage_predates_redesign(vip_config: VIPConfig) -> None:
     except ValueError:
         return
     if deployed < ProductVersion(_HOMEPAGE_REDESIGN_MIN_VERSION):
-        pytest.skip(
+        attest.not_applicable(
             f"Homepage redesign requires Package Manager >= "
             f"{_HOMEPAGE_REDESIGN_MIN_VERSION}; deployed {version}"
         )
