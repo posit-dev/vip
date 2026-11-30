@@ -220,6 +220,7 @@ Key principles:
 | `src/vip_tests/workbench/barrier.py` | Cross-worker barrier: each xdist worker drops a done-marker at session end, and `wait_for_other_workers` holds the sign-out scenario until the others are done |
 | `src/vip_tests/workbench/login.py` | Workbench login: the cross-worker OIDC login lock, silent SSO, and `workbench_login` |
 | `src/vip_tests/workbench/exec.py` | In-session execution primitives for Workbench IDE tests, using marker-bracketed capture to extract console output |
+| `src/vip_tests/workbench/publish.py` | The Workbench-to-Connect deploy command and GUID parsing, split out of the step file so a selftest can import them. The VS Code readback only sees Monaco's rendered viewport, so `deploy_command` logs rsconnect's output to a file and echoes `VIP_GUID=<guid>` first, then only the last 20 lines |
 | `src/vip_tests/workbench/chronicle_probe.py` | Builds the in-session Chronicle raw-chunk probe expression from `chronicle_probe.R`, kept separate so it's unit-testable without a browser |
 | `src/vip_tests/workbench/timeouts.py` | Scaled Playwright timeout constants and session-poll settings (`TIMEOUT_QUICK`, `TIMEOUT_PAGE_LOAD`, `TIMEOUT_DIALOG_PROBE` are defined in `vip.timeouts` and re-exported); imports nothing from the other Workbench modules, so all of them can depend on it |
 | `report/index.qmd` | Quarto summary page |

@@ -40,6 +40,7 @@ from vip_tests.workbench.conftest import (
 )
 from vip_tests.workbench.exec import ExecError, terminal_run
 from vip_tests.workbench.pages import VSCodeSession
+from vip_tests.workbench.publish import deploy_command, parse_deployed_guid
 
 pytestmark = pytest.mark.order(60)
 
@@ -124,12 +125,10 @@ def _build_deploy_script(
     q_bundle = shlex.quote(bundle_dir)
     q_manifest = shlex.quote(manifest_path)
     q_venv = shlex.quote(venv_dir)
+    q_server = shlex.quote(connect_url)
     q_url = shlex.quote(manifest_url)
     q_url_fallback = shlex.quote(manifest_url_fallback)
     q_platform = shlex.quote(platform)
-    q_server = shlex.quote(connect_url)
-    q_key = shlex.quote(api_key)
-    q_title = shlex.quote(title)
     # Patch platform with a python one-liner; PYBIN is resolved below. The
     # manifest path and platform are passed as argv (shell-quoted) so Python
     # receives the platform as a string -- interpolating it into the Python
@@ -140,6 +139,13 @@ def _build_deploy_script(
         "'import json,sys; p=sys.argv[1]; m=json.load(open(p)); "
         'm["platform"]=sys.argv[2]; json.dump(m,open(p,"w"))\' '
         f"{q_manifest} {q_platform}"
+    )
+    deploy = deploy_command(
+        venv_dir=venv_dir,
+        manifest_path=manifest_path,
+        server=connect_url,
+        api_key=api_key,
+        title=title,
     )
     return (
         f"set -e; "
@@ -191,10 +197,8 @@ def _build_deploy_script(
         f"  {q_venv}/bin/pip install --quiet --upgrade rsconnect-python "
         f"    || {{ echo VIP_NO_RSCONNECT; exit 26; }}; "
         f"else echo VIP_NO_PY; exit 22; fi; "
-        # Deploy. --no-verify skips only rsconnect's client-side app-boot probe;
-        # the command still blocks until Connect's server-side build finishes.
-        f"{q_venv}/bin/rsconnect deploy manifest {q_manifest} "
-        f"--server {q_server} --api-key {q_key} --title {q_title} --no-verify"
+        # Deploy and report the GUID on the first output line (see deploy_command).
+        f"{deploy}"
     )
 
 
@@ -470,14 +474,11 @@ def deploy_python_shiny_via_terminal(
                     stacklevel=2,
                 )
 
-    # Primary: parse the GUID from rsconnect's success output. rsconnect sets
-    # the Connect content *name* to a slug derived from the bundle, not our
-    # --title, so a name lookup does not find it; the deploy output is the
-    # authoritative source. It prints both a dashboard URL (/connect/#/apps/GUID)
-    # and a direct URL (/content/GUID/), so match either path form.
-    m = re.search(r"/(?:apps|content)/([0-9a-f-]{36})", output)
-    if m:
-        guid = m.group(1)
+    # Primary: the GUID deploy_command echoed. rsconnect sets the Connect content
+    # *name* to a slug derived from the bundle, not our --title, so a name lookup
+    # does not find it.
+    guid = parse_deployed_guid(output)
+    if guid:
         content_url = f"{connect_url.rstrip('/')}/content/{guid}/"
     else:
         # Fallback: title lookup (older Connect set name == title on some paths).
