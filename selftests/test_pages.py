@@ -2,7 +2,7 @@
 
 Covers ``get_homepage`` (versioned page-object factory) and
 ``get_new_session_dialog_close_strategy`` (version-keyed behavior strategy
-dict), both in ``vip_tests.workbench.pages.homepage``, plus the cross-build
+dict), both in ``vip.clients.workbench_pages``, plus the cross-build
 coverage of the ``RStudioSession`` Workbench Jobs selectors.
 """
 
@@ -12,8 +12,7 @@ from typing import ClassVar
 
 import pytest
 
-from vip.version import ProductVersion
-from vip_tests.workbench.pages.homepage import (
+from vip.clients.workbench_pages import (
     Homepage,
     Homepage_2026_05,
     _close_dialog_via_cancel_button,
@@ -22,6 +21,7 @@ from vip_tests.workbench.pages.homepage import (
     get_new_session_dialog_close_strategy,
     parse_workbench_version,
 )
+from vip.version import ProductVersion
 from vip_tests.workbench.pages.rstudio_session import RStudioSession
 
 

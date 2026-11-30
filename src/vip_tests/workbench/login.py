@@ -20,8 +20,12 @@ from playwright.sync_api import Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from vip.auth import refresh_auth_cache_from_storage_state
-from vip.auth.workbench import _on_login_page, wait_for_saml_acs_to_settle
-from vip_tests.workbench.pages import Homepage, LoginPage
+from vip.auth.workbench import (
+    HOMEPAGE_LOGIN_KEYWORDS,
+    _on_login_page,
+    wait_for_saml_acs_to_settle,
+)
+from vip.clients.workbench_pages import Homepage, LoginPage
 from vip_tests.workbench.sessions import _skip_workbench_session_unproven
 from vip_tests.workbench.timeouts import TIMEOUT_PAGE_LOAD, TIMEOUT_QUICK, TIMEOUT_SSO_ROUNDTRIP
 
@@ -73,11 +77,6 @@ def oidc_login_lock(workbench_url: str, *, timeout: float = _LOGIN_LOCK_TIMEOUT)
         yield
     finally:
         lock.release()
-
-
-# Keywords indicating the URL is a login/auth page (used for OIDC detection)
-# Passed to vip.auth.workbench._on_login_page in place of its SAML-aware default.
-_LOGIN_KEYWORDS = ("sign-in", "login", "auth")
 
 
 def _external_idp_host(page_url: str, workbench_url: str) -> str | None:
@@ -289,7 +288,7 @@ def workbench_login(
     wait_for_saml_acs_to_settle(page, TIMEOUT_PAGE_LOAD)
 
     # Check if we landed on a login/IdP page
-    if _on_login_page(page.url, _LOGIN_KEYWORDS):
+    if _on_login_page(page.url, HOMEPAGE_LOGIN_KEYWORDS):
         # The sign-in page renders client-side after ``load``; wait once for
         # either the password form's username field or an OIDC "Sign in with ..."
         # button to appear before deciding which flow applies. A short fixed wait

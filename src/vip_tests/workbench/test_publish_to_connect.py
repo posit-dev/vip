@@ -26,6 +26,7 @@ from pytest_bdd import given, scenario, then, when
 
 from vip import attest
 from vip.clients.connect import _VIP_CONTENT_TAG
+from vip.clients.workbench_pages import Homepage, NewSessionDialog
 from vip.output import info
 from vip_tests.workbench.conftest import (
     TIMEOUT_DIALOG,
@@ -38,7 +39,7 @@ from vip_tests.workbench.conftest import (
     workbench_login,
 )
 from vip_tests.workbench.exec import ExecError, terminal_run
-from vip_tests.workbench.pages import Homepage, NewSessionDialog, VSCodeSession
+from vip_tests.workbench.pages import VSCodeSession
 
 pytestmark = pytest.mark.order(60)
 

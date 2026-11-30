@@ -204,6 +204,7 @@ Key principles:
 | `src/vip/report_typst.py` | Typst backend: renders the same content as Typst markup for `report/vip-report.qmd` → `_output/vip-report.pdf`; every dynamic value passes through `_lit` (Typst-injection escaping) |
 | `src/vip/clients/connect.py` | httpx client for Connect API |
 | `src/vip/clients/workbench.py` | httpx client for Workbench; authenticates with `Authorization: Bearer <token>`. The documented token API (`launch_session`, `get_session`, `stop_session`, `get_compute_envs`, `wait_for_session_running`) returns the `result` dict and raises `WorkbenchApiError` for an HTTP failure or the HTTP-200 `{"error": ...}` envelope; `get_session` yields `result["sessions"]`, matched by `id`. `quit_vip_sessions_via_api` is the cookie-free sweep; `quit_vip_sessions` (cookie-based) warns loudly (not silently) when a VIP session persists after all retries. `session_owner` / `is_vip_session_for_owner` decide whether a VIP session belongs to the sweeping worker — see "Session ownership" below |
+| `src/vip/clients/workbench_pages.py` | Workbench `Homepage` (with version-specific variants such as `Homepage_2026_05`, `get_homepage`) and `LoginPage` selectors; framework code so `vip.workbench_ui` and `vip_tests` share one copy. `selftests/test_framework_boundary.py` fails if `vip` imports `vip_tests` |
 | `src/vip/clients/packagemanager.py` | httpx client for Package Manager API |
 | `src/vip/install/platform.py` | Distro detection (rhel/debian/macos) + canonical Chromium package lists |
 | `src/vip/install/manifest.py` | `.vip-install.json` read/write (atomic), schema gate, pending-package helpers |
@@ -220,7 +221,7 @@ Key principles:
 | `src/vip_tests/workbench/login.py` | Workbench login: the cross-worker OIDC login lock, silent SSO, and `workbench_login` |
 | `src/vip_tests/workbench/exec.py` | In-session execution primitives for Workbench IDE tests, using marker-bracketed capture to extract console output |
 | `src/vip_tests/workbench/chronicle_probe.py` | Builds the in-session Chronicle raw-chunk probe expression from `chronicle_probe.R`, kept separate so it's unit-testable without a browser |
-| `src/vip_tests/workbench/timeouts.py` | Scaled Playwright timeout constants and session-poll settings; imports nothing from the other Workbench modules, so all of them can depend on it |
+| `src/vip_tests/workbench/timeouts.py` | Scaled Playwright timeout constants and session-poll settings (`TIMEOUT_QUICK`, `TIMEOUT_PAGE_LOAD`, `TIMEOUT_DIALOG_PROBE` are defined in `vip.timeouts` and re-exported); imports nothing from the other Workbench modules, so all of them can depend on it |
 | `report/index.qmd` | Quarto summary page |
 | `report/details.qmd` | Quarto detailed results page |
 | `report/vip-report.qmd` | Quarto/Typst PDF edition (summary + full listing in one archivable file) |

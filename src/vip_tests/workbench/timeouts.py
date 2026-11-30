@@ -6,6 +6,9 @@ depend on it. ``conftest.py`` re-exports these names for the step files.
 
 from __future__ import annotations
 
+from vip.timeouts import TIMEOUT_DIALOG_PROBE as TIMEOUT_DIALOG_PROBE
+from vip.timeouts import TIMEOUT_PAGE_LOAD as TIMEOUT_PAGE_LOAD
+from vip.timeouts import TIMEOUT_QUICK as TIMEOUT_QUICK
 from vip.timeouts import timeout_scale
 
 # ---------------------------------------------------------------------------
@@ -14,9 +17,7 @@ from vip.timeouts import timeout_scale
 # without any call-site changes.  Set VIP_TIMEOUT_SCALE=N before running.
 # ---------------------------------------------------------------------------
 
-TIMEOUT_QUICK = int(5_000 * timeout_scale())
 TIMEOUT_DIALOG = int(10_000 * timeout_scale())
-TIMEOUT_PAGE_LOAD = int(15_000 * timeout_scale())
 TIMEOUT_CLEANUP = int(30_000 * timeout_scale())
 TIMEOUT_CODE_EXEC = int(30_000 * timeout_scale())
 TIMEOUT_IDE_LOAD = int(60_000 * timeout_scale())
@@ -27,11 +28,8 @@ TIMEOUT_SESSION_START = int(180_000 * timeout_scale())
 # real IdP latency, which read as "no usable IdP session" and skipped a
 # login that was actually still completing.
 TIMEOUT_SSO_ROUNDTRIP = int(60_000 * timeout_scale())
-# Short window to detect whether an optional confirm/force-quit dialog appeared
-# in the UI session sweep. Used to gate (not to click) so an absent dialog does
-# not cost TIMEOUT_QUICK each iteration; a dialog that does appear is then
-# clicked with the normal TIMEOUT_QUICK.
-TIMEOUT_DIALOG_PROBE = int(1_000 * timeout_scale())
+# TIMEOUT_QUICK, TIMEOUT_PAGE_LOAD and TIMEOUT_DIALOG_PROBE are defined in vip.timeouts
+# (shared with vip.workbench_ui) and re-exported here.
 
 # Poll interval (ms) used while waiting for a session to reach Active.
 _SESSION_POLL_INTERVAL = 500

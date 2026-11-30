@@ -9,6 +9,7 @@ import pytest
 from playwright.sync_api import Page, expect
 from pytest_bdd import given, scenario, then, when
 
+from vip.clients.workbench_pages import Homepage, NewSessionDialog
 from vip_tests.workbench.conftest import (
     TIMEOUT_DIALOG,
     TIMEOUT_IDE_LOAD,
@@ -18,12 +19,7 @@ from vip_tests.workbench.conftest import (
     unique_session_name,
     workbench_login,
 )
-from vip_tests.workbench.pages import (
-    ConsolePaneSelectors,
-    Homepage,
-    NewSessionDialog,
-    RStudioSession,
-)
+from vip_tests.workbench.pages import ConsolePaneSelectors, RStudioSession
 
 pytestmark = pytest.mark.order(60)
 

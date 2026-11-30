@@ -9,6 +9,7 @@ from playwright.sync_api import Browser, Page, expect
 from pytest_bdd import given, scenario, then, when
 
 from vip import attest
+from vip.clients.workbench_pages import Homepage, LoginPage
 from vip.plugin import _auth_session_key
 from vip_tests.workbench.barrier import SIGNOUT_BARRIER_TIMEOUT, wait_for_other_workers
 from vip_tests.workbench.conftest import (
@@ -18,7 +19,6 @@ from vip_tests.workbench.conftest import (
     restore_shared_session,
     workbench_login,
 )
-from vip_tests.workbench.pages import Homepage, LoginPage
 
 # Both scenarios carry their own order mark rather than sharing a module-level
 # one: they must run at opposite ends of the suite, and stacking a per-function

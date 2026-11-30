@@ -17,6 +17,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pytest_bdd import given, scenario, then, when
 
 from vip import attest
+from vip.clients.workbench_pages import Homepage, NewSessionDialog
 from vip.config import VIPConfig
 from vip_tests.workbench.conftest import (
     TIMEOUT_CLEANUP,
@@ -32,7 +33,7 @@ from vip_tests.workbench.conftest import (
     workbench_login,
 )
 from vip_tests.workbench.exec import rstudio_eval
-from vip_tests.workbench.pages import Homepage, NewSessionDialog, RStudioSession
+from vip_tests.workbench.pages import RStudioSession
 from vip_tests.workbench.pages.console_pane import ConsolePaneSelectors
 
 pytestmark = pytest.mark.order(60)

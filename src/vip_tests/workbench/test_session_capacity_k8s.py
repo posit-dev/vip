@@ -24,6 +24,7 @@ from pytest_bdd import given, scenarios, then, when
 
 from vip import attest
 from vip.clients.kubernetes import KubernetesClient
+from vip.clients.workbench_pages import Homepage, NewSessionDialog
 from vip_tests.workbench.conftest import (
     TIMEOUT_DIALOG,
     TIMEOUT_QUICK,
@@ -34,7 +35,6 @@ from vip_tests.workbench.conftest import (
     submit_new_session_dialog,
     wait_for_session_active,
 )
-from vip_tests.workbench.pages import Homepage, NewSessionDialog
 
 pytestmark = pytest.mark.order(40)
 

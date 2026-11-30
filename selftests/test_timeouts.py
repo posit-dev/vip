@@ -55,15 +55,17 @@ class TestScaled:
 class TestWorkbenchConftestConstants:
     """Verify that workbench conftest constants reflect VIP_TIMEOUT_SCALE.
 
-    The constants are defined in ``timeouts.py`` and re-exported by ``conftest``,
-    so both are reloaded, in that order: reloading ``conftest`` alone would
+    The constants are defined in ``vip.timeouts`` and re-exported by ``conftest``,
+    so all three are reloaded, in that order: reloading ``conftest`` alone would
     re-import the stale values.
     """
 
     def test_constants_scale_on_reload(self, monkeypatch):
+        import vip.timeouts as vip_timeouts
         from vip_tests.workbench import conftest, timeouts
 
         monkeypatch.setenv("VIP_TIMEOUT_SCALE", "2")
+        importlib.reload(vip_timeouts)
         importlib.reload(timeouts)
         importlib.reload(conftest)
         try:
@@ -74,13 +76,16 @@ class TestWorkbenchConftestConstants:
             assert conftest.TIMEOUT_SSO_ROUNDTRIP == 120_000
         finally:
             monkeypatch.delenv("VIP_TIMEOUT_SCALE", raising=False)
+            importlib.reload(vip_timeouts)
             importlib.reload(timeouts)
             importlib.reload(conftest)
 
     def test_constants_default_at_scale_one(self, monkeypatch):
+        import vip.timeouts as vip_timeouts
         from vip_tests.workbench import conftest, timeouts
 
         monkeypatch.delenv("VIP_TIMEOUT_SCALE", raising=False)
+        importlib.reload(vip_timeouts)
         importlib.reload(timeouts)
         importlib.reload(conftest)
         try:
@@ -88,6 +93,7 @@ class TestWorkbenchConftestConstants:
             assert conftest.TIMEOUT_IDE_LOAD == 60_000
             assert conftest.TIMEOUT_SSO_ROUNDTRIP == 60_000
         finally:
+            importlib.reload(vip_timeouts)
             importlib.reload(timeouts)
             importlib.reload(conftest)
 

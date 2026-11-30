@@ -68,7 +68,7 @@ class _OidcLoginFakePage:
         pass
 
     def locator(self, selector):
-        from vip_tests.workbench.pages import Homepage
+        from vip.clients.workbench_pages import Homepage
 
         if selector == Homepage.POSIT_LOGO:
             return _AuthFakeLocator(visible=lambda: self._logged_in)
@@ -177,7 +177,7 @@ class _PasswordLoginFakePage:
         pass
 
     def locator(self, selector):
-        from vip_tests.workbench.pages import Homepage, LoginPage
+        from vip.clients.workbench_pages import Homepage, LoginPage
 
         if selector == Homepage.POSIT_LOGO:
             return _AuthFakeLocator(visible=lambda: self._logged_in)
@@ -325,7 +325,7 @@ def test_restore_shared_session_returns_true_when_homepage_comes_back():
             pass
 
         def locator(self, selector):
-            from vip_tests.workbench.pages import Homepage
+            from vip.clients.workbench_pages import Homepage
 
             visible = selector == Homepage.POSIT_LOGO
             return _AuthFakeLocator(visible=lambda: visible)
@@ -367,7 +367,7 @@ class _RestorablePage:
         pass
 
     def locator(self, selector):
-        from vip_tests.workbench.pages import Homepage
+        from vip.clients.workbench_pages import Homepage
 
         if selector == Homepage.POSIT_LOGO:
             return _AuthFakeLocator(visible=lambda: self._logged_in)
