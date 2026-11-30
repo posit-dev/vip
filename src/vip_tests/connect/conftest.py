@@ -29,6 +29,18 @@ def api_key_configured(vip_config):
     )
 
 
+_LOGIN_FORM_TESTS = {"test_connect_login_ui", "test_connect_login_wrong_password"}
+
+
+def is_login_form_test(node) -> bool:
+    """Whether *node* is a scenario that must exercise the login form.
+
+    pytest-playwright parametrizes every browser test, so `node.name` carries a
+    `[chromium]` suffix; `originalname` is the bare function name.
+    """
+    return getattr(node, "originalname", node.name) in _LOGIN_FORM_TESTS
+
+
 def assert_authenticated(page) -> None:
     """Fail unless the dashboard shows the account menu only a signed-in user gets.
 

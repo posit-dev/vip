@@ -10,7 +10,11 @@ from pytest_bdd import scenario, then, when
 
 from vip import attest
 from vip.clients.connect_pages import LoginPage
-from vip_tests.connect.conftest import assert_authenticated, assert_not_authenticated
+from vip_tests.connect.conftest import (
+    assert_authenticated,
+    assert_not_authenticated,
+    is_login_form_test,
+)
 
 
 @scenario("test_auth.feature", "User can log in via the web UI")
@@ -21,9 +25,6 @@ def test_connect_login_ui():
 @scenario("test_auth.feature", "Login with a wrong password is rejected")
 def test_connect_login_wrong_password():
     pass
-
-
-_LOGIN_FORM_TESTS = {"test_connect_login_ui", "test_connect_login_wrong_password"}
 
 
 @scenario("test_auth.feature", "API key authentication works")
@@ -50,7 +51,7 @@ def page(
     pre-loaded session would pass the login check without the form being used.
     Other providers and tests keep storage_state.
     """
-    strip_storage_state = auth_provider == "password" and request.node.name in _LOGIN_FORM_TESTS
+    strip_storage_state = auth_provider == "password" and is_login_form_test(request.node)
     args = {
         k: v
         for k, v in browser_context_args.items()

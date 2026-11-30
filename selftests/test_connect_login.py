@@ -13,7 +13,11 @@ import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from vip.clients.connect_pages import Dashboard, LoginPage
-from vip_tests.connect.conftest import assert_authenticated, assert_not_authenticated
+from vip_tests.connect.conftest import (
+    assert_authenticated,
+    assert_not_authenticated,
+    is_login_form_test,
+)
 
 
 class _FakeLocator:
@@ -37,6 +41,24 @@ class _FakePage:
 
     def locator(self, selector):
         return _FakeLocator(self._visible.get(selector, False))
+
+
+class _FakeNode:
+    def __init__(self, name: str, originalname: str):
+        self.name = name
+        self.originalname = originalname
+
+
+@pytest.mark.parametrize(
+    "originalname", ["test_connect_login_ui", "test_connect_login_wrong_password"]
+)
+def test_login_form_tests_match_a_browser_parametrized_node_name(originalname):
+    # pytest-playwright names the node "<function>[chromium]".
+    assert is_login_form_test(_FakeNode(f"{originalname}[chromium]", originalname))
+
+
+def test_other_connect_tests_are_not_login_form_tests():
+    assert not is_login_form_test(_FakeNode("test_connect_login_api", "test_connect_login_api"))
 
 
 def test_unauthenticated_login_page_is_not_authenticated():
