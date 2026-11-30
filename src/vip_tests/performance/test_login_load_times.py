@@ -5,9 +5,9 @@ from __future__ import annotations
 import time
 
 import httpx
-import pytest
 from pytest_bdd import parsers, scenarios, then, when
 
+from vip import attest
 from vip.client_auth import build_client_auth
 
 scenarios("test_login_load_times.feature")
@@ -29,7 +29,7 @@ def measure_load_time(product, vip_config, performance_config):
     product_key = product.lower().replace(" ", "_")
     pc = vip_config.product_config(product_key)
     if not pc.is_configured:
-        pytest.skip(f"{product} is not configured")
+        attest.not_applicable(f"{product} is not configured")
     path = _LOGIN_PATHS[product]
     url = f"{pc.url}{path}"
     auth = build_client_auth(vip_config, product_key, pc.url)
@@ -51,7 +51,7 @@ def measure_load_time(product, vip_config, performance_config):
         # ReadTimeout still surface as hard failures rather than silently skipping.
         # Reachability itself is already verified by the prerequisites suite
         # (test_components.py), so a skip here avoids double-reporting.
-        pytest.skip(
+        attest.unproven(
             f"{product} login URL not reachable from test runner "
             f"({url}): {exc}. Check network path, proxy configuration, "
             "DNS resolution, and that the port is open from the runner."

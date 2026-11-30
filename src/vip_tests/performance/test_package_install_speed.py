@@ -5,8 +5,9 @@ from __future__ import annotations
 import time
 
 import httpx
-import pytest
 from pytest_bdd import given, scenario, then, when
+
+from vip import attest
 
 
 @scenario("test_package_install_speed.feature", "CRAN package downloads within acceptable time")
@@ -25,7 +26,7 @@ def pm_has_cran(pm_client):
     repos = pm_client.list_repos()
     cran = [r for r in repos if r.get("type") == "cran" or "cran" in r.get("name", "").lower()]
     if not cran:
-        pytest.skip("No CRAN repo configured in Package Manager")
+        attest.not_applicable("No CRAN repo configured in Package Manager")
     return cran[0]
 
 
@@ -35,7 +36,7 @@ def pm_has_pypi(pm_client):
     repos = pm_client.list_repos()
     pypi = [r for r in repos if r.get("type") == "pypi" or "pypi" in r.get("name", "").lower()]
     if not pypi:
-        pytest.skip("No PyPI repo configured in Package Manager")
+        attest.not_applicable("No PyPI repo configured in Package Manager")
     return pypi[0]
 
 

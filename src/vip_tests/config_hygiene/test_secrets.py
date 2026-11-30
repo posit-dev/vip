@@ -6,8 +6,9 @@ import os
 import re
 from pathlib import Path
 
-import pytest
 from pytest_bdd import given, scenario, then, when
+
+from vip import attest
 
 
 @scenario("test_secrets.feature", "API keys are not stored in the VIP config file")
@@ -25,7 +26,7 @@ def config_file_exists(request):
     config_option = request.config.getoption("--vip-config", default=None)
     p = Path(config_option) if config_option else Path("vip.toml")
     if not p.exists():
-        pytest.skip("No VIP configuration file found")
+        attest.unproven("No VIP configuration file found")
     return p
 
 
@@ -55,7 +56,7 @@ def no_plaintext_secrets(config_text):
 @given("Connect is configured with an API key")
 def connect_has_key(vip_config):
     if not vip_config.connect.api_key:
-        pytest.skip("Connect API key is not set")
+        attest.not_applicable("Connect API key is not set")
 
 
 @then("the API key was loaded from the VIP_CONNECT_API_KEY environment variable")
@@ -63,7 +64,9 @@ def key_from_env(interactive_auth):
     # VIP mints the API key itself under --interactive-auth / --headless-auth,
     # so the env-var workflow doesn't apply in those flows.
     if interactive_auth:
-        pytest.skip("API key was minted by VIP auth, not read from an environment variable")
+        attest.not_applicable(
+            "API key was minted by VIP auth, not read from an environment variable"
+        )
     env_key = os.environ.get("VIP_CONNECT_API_KEY", "")
     assert env_key, (
         "VIP_CONNECT_API_KEY environment variable is not set. "
