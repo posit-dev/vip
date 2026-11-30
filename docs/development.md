@@ -86,9 +86,9 @@ uv run --all-extras mypy src/vip src/vip_tests selftests
 
 ## Coverage
 
-Selftest coverage is measured with `just coverage` (or `uv run --extra dev pytest selftests/ --cov=src/vip`), and the same `--cov` run in CI. `[tool.coverage.report] fail_under` in `pyproject.toml` is the floor: a run below it fails, so the number can only go up. Raise it when you add tests that move the total up. `src/vip/load_users.py` is omitted via `[tool.coverage.run]` (opt-in, locust-backed load generation).
+Selftest coverage is measured with `just coverage` (`coverage erase`, `coverage run -m pytest selftests/`, `coverage combine`, `coverage report`), and CI's selftest step runs the same commands. `coverage` ships with `pytest-cov` in the dev extra. `[tool.coverage.report] fail_under` in `pyproject.toml` is the floor: `coverage report` exits non-zero below it, so the number can only go up. Raise it when you add tests that move the total up. `src/vip/load_users.py` is omitted via `[tool.coverage.report] omit` (opt-in, locust-backed load generation).
 
-Modules the pytest plugin imports at startup (`config.py`, `idp.py` through `vip.fixtures`) are loaded before coverage starts, so their `class`/`def`/import lines always show as missed; the reported percentage for those files understates real coverage.
+Use `coverage run -m pytest` rather than `pytest --cov`: the vip pytest plugin imports `config.py`, `idp.py` and others at startup, before pytest-cov begins measuring, so under `--cov` their `class`/`def`/import lines always show as missed. The xdist workers are subprocesses, so `[tool.coverage.run]` sets `patch = ["subprocess"]` and `parallel = true`, which is why `coverage combine` runs before the report.
 
 ## The lockfile
 
