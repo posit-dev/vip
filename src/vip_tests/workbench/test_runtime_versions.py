@@ -10,6 +10,7 @@ from playwright.sync_api import Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pytest_bdd import given, scenario, then, when
 
+from vip import attest
 from vip.clients.workbench_pages import Homepage, NewSessionDialog
 from vip_tests.workbench.conftest import (
     TIMEOUT_CLEANUP,
@@ -74,7 +75,7 @@ def user_logged_in(
 @given("expected R versions are specified in vip.toml")
 def r_versions_specified(expected_r_versions):
     if not expected_r_versions:
-        pytest.skip("No expected R versions specified in vip.toml [runtimes]")
+        attest.not_applicable("No expected R versions specified in vip.toml [runtimes]")
 
 
 def _dismiss_dialog(page: Page) -> None:
@@ -127,7 +128,7 @@ def _open_dialog_with_rstudio_tab(page: Page):
     ide_tab = dialog.get_by_role("tab", name=ide_display)
     if ide_tab.count() == 0:
         _dismiss_dialog(page)
-        pytest.skip(f"{ide_display} IDE not available in this Workbench deployment")
+        attest.not_applicable(f"{ide_display} IDE not available in this Workbench deployment")
     ide_tab.click(timeout=TIMEOUT_QUICK)
 
     # The Launch button only appears once the selected tab's content is ready.
@@ -138,7 +139,7 @@ def _open_dialog_with_rstudio_tab(page: Page):
         )
     except PlaywrightTimeoutError:
         _dismiss_dialog(page)
-        pytest.skip(
+        attest.not_applicable(
             f"{ide_display} tab opened but Launch button did not appear — "
             "the IDE may not be installed or available on this Workbench instance"
         )

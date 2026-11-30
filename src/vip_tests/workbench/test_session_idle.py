@@ -19,6 +19,7 @@ import pytest
 from playwright.sync_api import Page, expect
 from pytest_bdd import given, scenario, then, when
 
+from vip import attest
 from vip.clients.workbench_pages import Homepage, NewSessionDialog
 from vip_tests.workbench.conftest import (
     TIMEOUT_CLEANUP,
@@ -82,13 +83,13 @@ def configured_idle_timeout_known(vip_config):
     """Read idle_timeout_minutes from vip.toml and skip if absent or too large."""
     timeout = vip_config.workbench.idle_timeout_minutes
     if timeout is None:
-        pytest.skip(
+        attest.not_applicable(
             "idle_timeout_minutes is not set in vip.toml — "
             "set [workbench] idle_timeout_minutes to the deployment's "
             "session-timeout-minutes value to enable this scenario"
         )
     if timeout > MAX_VIABLE_IDLE_TIMEOUT_MINUTES:
-        pytest.skip(
+        attest.unproven(
             f"idle_timeout_minutes={timeout} exceeds the test ceiling of "
             f"{MAX_VIABLE_IDLE_TIMEOUT_MINUTES} min — configure the deployment "
             "with a shorter timeout to run these scenarios"

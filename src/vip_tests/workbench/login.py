@@ -13,12 +13,12 @@ import warnings
 from pathlib import Path
 from urllib.parse import urlparse
 
-import pytest
 from filelock import FileLock, Timeout
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
+from vip import attest
 from vip.auth import refresh_auth_cache_from_storage_state
 from vip.auth.workbench import (
     HOMEPAGE_LOGIN_KEYWORDS,
@@ -261,7 +261,7 @@ def workbench_login(
 
     # For non-password auth without a pre-loaded auth session, skip immediately
     if auth_provider != "password" and not interactive_auth:
-        pytest.skip(
+        attest.unproven(
             f"Login form not available for auth provider {auth_provider!r}. "
             "Pass --interactive-auth or --headless-auth to pre-load browser storage state."
         )
@@ -361,7 +361,7 @@ def workbench_login(
                 if idp_host
                 else "presents an SSO/OIDC sign-in page instead (no username/password fields)"
             )
-            pytest.skip(
+            attest.unproven(
                 "This scenario requires a Workbench password-login form, but the "
                 f"deployment {where}. Password login cannot be exercised on an SSO "
                 "deployment, so this scenario is skipped."

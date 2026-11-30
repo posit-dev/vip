@@ -49,6 +49,7 @@ from playwright.sync_api import Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pytest_bdd import given, scenario, then, when
 
+from vip import attest
 from vip.clients.workbench_pages import Homepage, NewSessionDialog
 from vip.config import VIPConfig
 from vip_tests.workbench.chronicle_probe import TOKEN_NO_DATA, TOKEN_OK, raw_chunk_probe_expr
@@ -81,9 +82,9 @@ def _safe_r_literal(value: str, label: str) -> str:
     out of the R string literal in the probe expression.
     """
     if not value:
-        pytest.skip(f"{label} is empty in vip.toml")
+        attest.not_applicable(f"{label} is empty in vip.toml")
     if '"' in value:
-        pytest.skip(f"{label} contains an unsupported character: {value!r}")
+        attest.unproven(f"{label} contains an unsupported character: {value!r}")
     return value
 
 
@@ -178,7 +179,7 @@ def user_logged_in(
 @given("Chronicle verification is enabled in vip.toml")
 def chronicle_enabled_guard(chronicle_enabled: bool):
     if not chronicle_enabled:
-        pytest.skip(
+        attest.not_applicable(
             "Chronicle verification is disabled — set enabled = true under "
             "[chronicle] in vip.toml to enable it"
         )
@@ -237,7 +238,7 @@ def _dismiss_dialog_and_skip(page: Page, reason: str) -> NoReturn:
                 pass
     except (PlaywrightTimeoutError, PlaywrightError):
         pass
-    pytest.skip(reason)
+    attest.not_applicable(reason)
 
 
 @when("the session transitions to Active state")

@@ -9,6 +9,7 @@ import pytest
 from playwright.sync_api import Page, expect
 from pytest_bdd import given, scenario, then, when
 
+from vip import attest
 from vip.clients.workbench_pages import Homepage, NewSessionDialog
 from vip_tests.workbench.conftest import (
     TIMEOUT_DIALOG,
@@ -47,7 +48,7 @@ def workbench_accessible(workbench_client):
 @given("external data sources are configured in vip.toml")
 def data_sources_configured(data_sources):
     if not data_sources:
-        pytest.skip("No data sources configured in vip.toml")
+        attest.not_applicable("No data sources configured in vip.toml")
 
 
 def _start_session(page: Page, session_name: str) -> None:

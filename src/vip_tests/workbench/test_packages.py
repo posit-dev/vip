@@ -9,6 +9,7 @@ import pytest
 from playwright.sync_api import Page, expect
 from pytest_bdd import given, scenario, then, when
 
+from vip import attest
 from vip.clients.workbench_pages import Homepage, NewSessionDialog
 from vip_tests.helpers import pm_url_matches_repo_urls
 from vip_tests.workbench.conftest import (
@@ -135,7 +136,7 @@ def check_r_repos(page: Page, workbench_url: str):
     repo_urls = extract_repo_urls(output)
 
     if not repo_urls:
-        pytest.skip(
+        attest.unproven(
             "getOption('repos') returned no URLs. "
             "Verify that R is available and repos.conf is configured in this Workbench deployment."
         )
@@ -146,7 +147,9 @@ def check_r_repos(page: Page, workbench_url: str):
 @then("the expected package repository URL is present")
 def repo_url_present(repo_check_url, vip_config):
     if not vip_config.package_manager.is_configured:
-        pytest.skip("Package Manager URL is not configured in vip.toml; cannot verify R repos")
+        attest.not_applicable(
+            "Package Manager URL is not configured in vip.toml; cannot verify R repos"
+        )
     expected = vip_config.package_manager.url
     found = pm_url_matches_repo_urls(expected, repo_check_url)
     assert found, (
