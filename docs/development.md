@@ -47,6 +47,11 @@ Ruff's rule set is the `select` list in `pyproject.toml` under
 lint error: write through `vip.output` instead (`out()` for stdout results,
 `info()`/`warn()`/`error()`/`debug()` for stderr; see "Output" in `AGENTS.md`).
 
+`TRY003`, `EM101` and `EM102` are deliberately not enabled (#735). `VipError`
+subclasses are categories with exit codes, and each raise site carries its own
+user-facing message, so passing the message at the call site is the intended
+pattern.
+
 ### Pre-commit hooks (optional)
 
 `.pre-commit-config.yaml` runs `ruff --fix` and `ruff-format` on staged files
