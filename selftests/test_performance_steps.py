@@ -10,6 +10,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
+from vip.attest import UNPROVEN_SENTINEL
 from vip.config import PackageManagerConfig, PerformanceConfig, VIPConfig
 
 # ---------------------------------------------------------------------------
@@ -51,6 +52,10 @@ class TestLoginLoadTimeSkips:
         msg = self._run_measure(monkeypatch, httpx.ProxyError("proxy refused"))
         assert "not reachable from test runner" in msg
         assert "proxy refused" in msg
+
+    def test_unreachable_is_classified_unproven(self, monkeypatch):
+        msg = self._run_measure(monkeypatch, httpx.ConnectError("connection refused"))
+        assert msg.startswith(UNPROVEN_SENTINEL)
 
     def test_connect_timeout_skips(self, monkeypatch):
         msg = self._run_measure(monkeypatch, httpx.ConnectTimeout("timed out"))
@@ -102,6 +107,9 @@ class TestSimulatePmTokenGuard:
         msg = self._run_simulate_pm(token="")
         assert "token" in msg.lower()
 
+    def test_missing_token_is_classified_unproven(self):
+        assert self._run_simulate_pm(token="").startswith(UNPROVEN_SENTINEL)
+
     def test_skip_message_mentions_package_manager(self):
         msg = self._run_simulate_pm(token="")
         assert "package manager" in msg.lower()
@@ -122,3 +130,49 @@ class TestSimulatePmTokenGuard:
             )
         # simulate_pm checks URL first, so the message should name the URL.
         assert "url" in exc_info.value.msg.lower()
+        # A missing URL means the product is not configured: not_applicable, no sentinel.
+        assert not exc_info.value.msg.startswith(UNPROVEN_SENTINEL)
+
+
+# ---------------------------------------------------------------------------
+# test_load: missing-token guard
+# ---------------------------------------------------------------------------
+
+
+class TestLoadPmTokenGuard:
+    """load_test_pm reports a missing token as unproven."""
+
+    def test_missing_token_is_classified_unproven(self):
+        import vip_tests.performance.test_load as mod
+
+        pc = PerformanceConfig()
+        with pytest.raises(pytest.skip.Exception) as exc_info:
+            mod.load_test_pm(
+                users=pc.load_user_counts[0],
+                vip_config=_make_config(url="http://pm.example.com", token=""),
+                performance_config=pc,
+            )
+        assert exc_info.value.msg.startswith(UNPROVEN_SENTINEL)
+
+
+# ---------------------------------------------------------------------------
+# test_secrets: missing config file
+# ---------------------------------------------------------------------------
+
+
+class TestSecretsConfigFileMissing:
+    """A missing config file means the hygiene check could not run: unproven."""
+
+    def test_missing_config_file_is_classified_unproven(self, tmp_path):
+        import vip_tests.config_hygiene.test_secrets as mod
+
+        class _Config:
+            def getoption(self, *_a, **_kw):
+                return str(tmp_path / "absent.toml")
+
+        class _Request:
+            config = _Config()
+
+        with pytest.raises(pytest.skip.Exception) as exc_info:
+            mod.config_file_exists(_Request())
+        assert exc_info.value.msg.startswith(UNPROVEN_SENTINEL)
