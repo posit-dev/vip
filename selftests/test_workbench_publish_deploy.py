@@ -36,7 +36,7 @@ def _run(tmp_path: Path, *, tail: str, rc: int) -> subprocess.CompletedProcess[s
     venv = tmp_path / "venv"
     (venv / "bin").mkdir(parents=True)
     fake = venv / "bin" / "rsconnect"
-    fake.write_text(_FAKE_RSCONNECT.format(guid=_GUID, tail=tail, rc=rc))
+    fake.write_text(_FAKE_RSCONNECT.format(guid=_GUID, tail=tail, rc=rc), encoding="utf-8")
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
     cmd = deploy_command(
         venv_dir=str(venv),
@@ -50,6 +50,7 @@ def _run(tmp_path: Path, *, tail: str, rc: int) -> subprocess.CompletedProcess[s
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=os.environ,
     )
 
