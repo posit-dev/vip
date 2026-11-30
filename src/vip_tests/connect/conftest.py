@@ -6,7 +6,11 @@ import io
 import tarfile
 
 import pytest
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pytest_bdd import given
+
+from vip.clients.connect_pages import Dashboard, LoginPage
+from vip.timeouts import TIMEOUT_PAGE_LOAD, TIMEOUT_QUICK
 
 pytestmark = [pytest.mark.connect, pytest.mark.xdist_group("connect")]
 
@@ -22,6 +26,34 @@ def connect_accessible(connect_client):
 def api_key_configured(vip_config):
     assert vip_config.connect.api_key, (
         "VIP_CONNECT_API_KEY is not set. Set it in vip.toml or as an environment variable."
+    )
+
+
+def assert_authenticated(page) -> None:
+    """Fail unless the dashboard shows the account menu only a signed-in user gets.
+
+    The URL is not evidence: Connect's `/__login__` redirects to the dashboard
+    login route before any credential is submitted.
+    """
+    try:
+        page.locator(Dashboard.CURRENT_USER).wait_for(state="visible", timeout=TIMEOUT_PAGE_LOAD)
+    except PlaywrightTimeoutError:
+        raise AssertionError(
+            f"No account menu ({Dashboard.CURRENT_USER}) appeared at {page.url}; "
+            "the session is not authenticated"
+        ) from None
+
+
+def assert_not_authenticated(page) -> None:
+    """Fail if the account menu appears, or the login form is gone, after a login attempt."""
+    try:
+        page.locator(Dashboard.CURRENT_USER).wait_for(state="visible", timeout=TIMEOUT_QUICK)
+    except PlaywrightTimeoutError:
+        pass  # No account menu within the window: the login was rejected.
+    else:
+        raise AssertionError("The account menu appeared: the login was accepted")
+    assert page.locator(LoginPage.FORM).is_visible(), (
+        f"The login form is gone at {page.url} but no account menu appeared"
     )
 
 

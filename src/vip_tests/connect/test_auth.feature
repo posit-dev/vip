@@ -11,6 +11,12 @@ Feature: Connect authentication
     Then the user is successfully authenticated
     And the Connect dashboard is displayed
 
+  Scenario: Login with a wrong password is rejected
+    Given Connect is accessible at the configured URL
+    When a user navigates to the Connect login page
+    And enters a valid username with an incorrect password
+    Then the user is not authenticated
+
   @api_auth
   Scenario: API key authentication works
     Given Connect is accessible at the configured URL
