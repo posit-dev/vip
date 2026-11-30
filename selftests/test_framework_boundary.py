@@ -18,6 +18,7 @@ def _loaded_vip_tests(module: str) -> list[str]:
         text=True,
         encoding="utf-8",
         check=True,
+        timeout=120,
     )
     return out.stdout.split()
 
