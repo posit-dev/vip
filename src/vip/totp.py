@@ -28,7 +28,11 @@ def validate_secret(secret: str) -> None:
     try:
         pyotp.TOTP(secret).now()
     except Exception as exc:
-        raise AuthConfigError(f"{ENV_VAR} is not a valid base32 TOTP seed: {exc}") from exc
+        raise AuthConfigError(
+            f"{ENV_VAR} is not a valid base32 TOTP seed: {exc}. A seed must be base32 "
+            "and decode to at least 112 bits (23 base32 characters); if your IdP issued "
+            "a shorter one, re-enroll the account's authenticator to get a longer seed."
+        ) from exc
 
 
 def get_code(prompt: str = ">>> Enter your verification code: ") -> str:

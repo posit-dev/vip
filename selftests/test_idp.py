@@ -563,7 +563,7 @@ class TestEntraLogin:
             _fill_entra_login,
         )
 
-        monkeypatch.setenv(totp.ENV_VAR, "JBSWY3DPEHPK3PXP")
+        monkeypatch.setenv(totp.ENV_VAR, "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
 
         otc_input = self._make_locator(count=0, visible=False)
         page, locators = self._make_page(
