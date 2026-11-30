@@ -214,6 +214,14 @@ markers = [
     "positron: Workbench Positron IDE scenario",
 ]
 
+[tool.coverage.run]
+# load_users.py is opt-in, locust-backed load generation reached through
+# load_engine.py; a selftest would be mostly mocks, so it is excluded rather than left at 0%.
+omit = ["src/vip/load_users.py"]
+
+[tool.coverage.report]
+fail_under = 73
+
 [tool.mypy]
 python_version = "3.11"
 warn_unused_configs = true

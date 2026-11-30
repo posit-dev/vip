@@ -84,6 +84,12 @@ just typecheck
 uv run --all-extras mypy src/vip src/vip_tests selftests
 ```
 
+## Coverage
+
+Selftest coverage is measured with `just coverage` (or `uv run --extra dev pytest selftests/ --cov=src/vip`), and the same `--cov` run in CI. `[tool.coverage.report] fail_under` in `pyproject.toml` is the floor: a run below it fails, so the number can only go up. Raise it when you add tests that move the total up. `src/vip/load_users.py` is omitted via `[tool.coverage.run]` (opt-in, locust-backed load generation).
+
+Modules the pytest plugin imports at startup (`config.py`, `idp.py` through `vip.fixtures`) are loaded before coverage starts, so their `class`/`def`/import lines always show as missed; the reported percentage for those files understates real coverage.
+
 ## The lockfile
 
 `uv.lock` is committed and must stay reproducible across machines. The uv

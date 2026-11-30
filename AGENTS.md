@@ -49,7 +49,7 @@ Framework tests that verify VIP's own config loading, plugin behavior, and repor
 uv run pytest selftests/ -v
 ```
 
-Run selftests after any change to `src/vip/`. If you add new config fields, plugin hooks, or reporting features, add corresponding selftests. Plugin integration tests use the `pytester` fixture (subprocess isolation).
+Run selftests after any change to `src/vip/`. Coverage has a floor (`fail_under` in `pyproject.toml`); see [docs/development.md](docs/development.md#coverage). If you add new config fields, plugin hooks, or reporting features, add corresponding selftests. Plugin integration tests use the `pytester` fixture (subprocess isolation).
 
 ### Product tests (`src/vip_tests/`)
 
