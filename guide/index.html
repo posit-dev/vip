@@ -34,8 +34,9 @@ If you need to run VIP directly on a headless Linux server (or
 </p> <pre><code>vip verify --config vip.toml --headless-auth</code></pre> <p>
 For fully unattended runs against an MFA-protected service account,
             set <code>VIP_TEST_TOTP_SECRET</code> to the account's base32 TOTP
-            seed. VIP generates the current code automatically when the IdP
-            asks for it. <strong>The seed is equivalent to bypassing 2FA.</strong>
+            seed (at least 112 bits, which is 23 or more base32 characters; re-enroll
+            the account for a longer seed if yours is shorter). VIP generates the
+            current code automatically when the IdP asks for it. <strong>The seed is equivalent to bypassing 2FA.</strong>
 Only use it with a dedicated test service account, never with a
             personal IdP account, and store it in the same secret store as
 <code>VIP_TEST_PASSWORD</code>.
@@ -90,7 +91,7 @@ If you have API keys and test user credentials, disable interactive
 </p> <pre><code>export VIP_CONNECT_API_KEY="your-api-key"
 export VIP_TEST_USERNAME="test-user"
 export VIP_TEST_PASSWORD="test-password"
-vip verify --connect-url https://connect.example.com --no-interactive-auth</code></pre> <h3 id="auth-env-vars">Environment variables</h3> <div class="table-wrap"> <table> <thead> <tr> <th>Variable</th> <th>Purpose</th> </tr> </thead> <tbody> <tr> <td><code>VIP_CONNECT_API_KEY</code></td> <td>Connect admin API key</td> </tr> <tr> <td><code>VIP_WORKBENCH_API_KEY</code></td> <td>Workbench API token (super-admin, for <code>--api-auth</code> session launches)</td> </tr> <tr> <td><code>VIP_PACKAGE_MANAGER_TOKEN</code></td> <td>Package Manager token</td> </tr> <tr> <td><code>VIP_TEST_USERNAME</code></td> <td>Test user login name</td> </tr> <tr> <td><code>VIP_TEST_PASSWORD</code></td> <td>Test user login password</td> </tr> <tr> <td><code>VIP_TEST_TOTP_SECRET</code></td> <td>Base32 TOTP seed for the test service account. Optional; only used by <code>--headless-auth</code> when the IdP issues an MFA challenge.</td> </tr> </tbody> </table> </div> </section> <section id="running-tests"> <h2>Running tests</h2> <p>Target specific products or test categories:</p> <pre><code># Run all tests
+vip verify --connect-url https://connect.example.com --no-interactive-auth</code></pre> <h3 id="auth-env-vars">Environment variables</h3> <div class="table-wrap"> <table> <thead> <tr> <th>Variable</th> <th>Purpose</th> </tr> </thead> <tbody> <tr> <td><code>VIP_CONNECT_API_KEY</code></td> <td>Connect admin API key</td> </tr> <tr> <td><code>VIP_WORKBENCH_API_KEY</code></td> <td>Workbench API token (super-admin, for <code>--api-auth</code> session launches)</td> </tr> <tr> <td><code>VIP_PACKAGE_MANAGER_TOKEN</code></td> <td>Package Manager token</td> </tr> <tr> <td><code>VIP_TEST_USERNAME</code></td> <td>Test user login name</td> </tr> <tr> <td><code>VIP_TEST_PASSWORD</code></td> <td>Test user login password</td> </tr> <tr> <td><code>VIP_TEST_TOTP_SECRET</code></td> <td>Base32 TOTP seed for the test service account, at least 112 bits (23 or more characters). Optional; only used by <code>--headless-auth</code> when the IdP issues an MFA challenge.</td> </tr> </tbody> </table> </div> </section> <section id="running-tests"> <h2>Running tests</h2> <p>Target specific products or test categories:</p> <pre><code># Run all tests
 vip verify --connect-url https://connect.example.com
 
 # Run tests for a specific category
