@@ -22,6 +22,10 @@ def _loaded_vip_tests(module: str) -> list[str]:
     return out.stdout.split()
 
 
+def test_cleanup_command_does_not_import_vip_tests():
+    assert _loaded_vip_tests("vip.cli.cleanup") == []
+
+
 def test_workbench_ui_does_not_import_vip_tests():
     assert _loaded_vip_tests("vip.workbench_ui") == []
 

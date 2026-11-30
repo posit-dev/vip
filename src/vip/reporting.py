@@ -8,10 +8,10 @@ import tomllib
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
-import vip_tests
 from vip import __version__
 
 VALID_FORMATS = frozenset({"json", "junit", "sarif"})
@@ -421,7 +421,8 @@ def _installed_vip_tests_dir() -> Path | None:
 
     ``None`` if its location can't be resolved.
     """
-    location = getattr(vip_tests, "__file__", None)
+    spec = find_spec("vip_tests")
+    location = spec.origin if spec else None
     return Path(location).resolve().parent if location else None
 
 
