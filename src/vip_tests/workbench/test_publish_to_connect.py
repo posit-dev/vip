@@ -40,7 +40,7 @@ from vip_tests.workbench.conftest import (
 )
 from vip_tests.workbench.exec import ExecError, terminal_run
 from vip_tests.workbench.pages import VSCodeSession
-from vip_tests.workbench.publish import deploy_command, parse_deployed_guid
+from vip_tests.workbench.publish import cleanup_trap, deploy_command, parse_deployed_guid
 
 pytestmark = pytest.mark.order(60)
 
@@ -56,9 +56,6 @@ _FILENAME = Path(__file__).name
 # Bounded so a genuine hang still cannot run unbounded; this test is @slow-tagged
 # and excluded from `verify --basic`.
 _DEPLOY_TIMEOUT_MS = 900_000  # 15 min
-
-# Timeout for the short cleanup commands (rm -rf).
-_VENV_QUICK_TIMEOUT_MS = 30_000
 
 # Post-deploy reachability polling. rsconnect exit 0 already means the server-side
 # build finished (see above), but deploy runs with --no-verify so the Shiny
@@ -149,6 +146,7 @@ def _build_deploy_script(
     )
     return (
         f"set -e; "
+        f"{cleanup_trap(bundle_dir, venv_dir)}"
         f"mkdir -p {q_bundle}; "
         f"printf %s {app_r_b64} | base64 -d > {q_bundle}/app.R; "
         # Resolve a python interpreter for the manifest patch (uv provides one too).
@@ -377,102 +375,83 @@ def deploy_python_shiny_via_terminal(
     manifest_path = f"{bundle_dir}/manifest.json"
 
     _log("assembling bundle + provisioning rsconnect (single command)")
+    # Run the entire setup+deploy as ONE shell command. Doing it in a single
+    # terminal_run (rather than ~6) is what makes this reliable: every
+    # keystroke is typed before any command runs, so the venv-activation
+    # terminal that VS Code's Python extension spawns cannot steal a later
+    # command (the multi-terminal race that hung earlier). It is also far
+    # faster -- uv creates the venv and installs rsconnect in ~1s vs ~40s for
+    # python -m venv + pip -- and keeps output short so the Monaco-editor
+    # readback never has to scroll past a virtualized long log.
+    setup_script = _build_deploy_script(
+        bundle_dir=bundle_dir,
+        manifest_path=manifest_path,
+        venv_dir=venv_dir,
+        app_r=shiny_bundle_spec["app_r"],
+        manifest_url=shiny_bundle_spec["manifest_url"],
+        manifest_url_fallback=shiny_bundle_spec["manifest_url_fallback"],
+        platform=shiny_bundle_spec["platform"],
+        connect_url=connect_url,
+        api_key=vip_config.connect.api_key,
+        title=title,
+    )
     try:
-        # Run the entire setup+deploy as ONE shell command. Doing it in a single
-        # terminal_run (rather than ~6) is what makes this reliable: every
-        # keystroke is typed before any command runs, so the venv-activation
-        # terminal that VS Code's Python extension spawns cannot steal a later
-        # command (the multi-terminal race that hung earlier). It is also far
-        # faster -- uv creates the venv and installs rsconnect in ~1s vs ~40s for
-        # python -m venv + pip -- and keeps output short so the Monaco-editor
-        # readback never has to scroll past a virtualized long log.
-        setup_script = _build_deploy_script(
-            bundle_dir=bundle_dir,
-            manifest_path=manifest_path,
-            venv_dir=venv_dir,
-            app_r=shiny_bundle_spec["app_r"],
-            manifest_url=shiny_bundle_spec["manifest_url"],
-            manifest_url_fallback=shiny_bundle_spec["manifest_url_fallback"],
-            platform=shiny_bundle_spec["platform"],
-            connect_url=connect_url,
-            api_key=vip_config.connect.api_key,
-            title=title,
+        output = terminal_run(
+            page,
+            setup_script,
+            timeout=_DEPLOY_TIMEOUT_MS,
+            readback_lang="python",
         )
-        try:
-            output = terminal_run(
-                page,
-                setup_script,
-                timeout=_DEPLOY_TIMEOUT_MS,
-                readback_lang="python",
+    except ExecError as exc:
+        # The combined script tags its own failure modes so we can map an
+        # environment problem (Connect unreachable from the session, no
+        # python/uv, no PyPI mirror, unreachable repo) to a skip while a
+        # genuine rsconnect deploy failure stays a hard failure.
+        msg = str(exc)
+        # Dispatch on the script's EXIT CODE, not on the tag string. The
+        # ExecError message embeds the whole command (``command {cmd!r} ...``),
+        # and the command text literally contains every ``echo VIP_*`` tag, so
+        # ``"VIP_CONNECT_DNS" in msg`` is true for *any* failure -- it would
+        # mislabel a TLS/unreachable/install failure as a DNS failure. Each
+        # tag has a unique exit code, which appears exactly once, so matching
+        # ``exited with status <code>`` is unambiguous. The tag is still echoed
+        # (visible in the captured output) for a human reading the transcript.
+        code_m = re.search(r"exited with status (\d+)", msg)
+        code = int(code_m.group(1)) if code_m else None
+        if code == 23:
+            attest.unproven(
+                f"The Workbench session cannot resolve the Connect host "
+                f"{connect_url!r} (DNS failure — the URL the test host uses may "
+                "differ from what the session can resolve, e.g. split-horizon DNS)"
             )
-        except ExecError as exc:
-            # The combined script tags its own failure modes so we can map an
-            # environment problem (Connect unreachable from the session, no
-            # python/uv, no PyPI mirror, unreachable repo) to a skip while a
-            # genuine rsconnect deploy failure stays a hard failure.
-            msg = str(exc)
-            # Dispatch on the script's EXIT CODE, not on the tag string. The
-            # ExecError message embeds the whole command (``command {cmd!r} ...``),
-            # and the command text literally contains every ``echo VIP_*`` tag, so
-            # ``"VIP_CONNECT_DNS" in msg`` is true for *any* failure -- it would
-            # mislabel a TLS/unreachable/install failure as a DNS failure. Each
-            # tag has a unique exit code, which appears exactly once, so matching
-            # ``exited with status <code>`` is unambiguous. The tag is still echoed
-            # (visible in the captured output) for a human reading the transcript.
-            code_m = re.search(r"exited with status (\d+)", msg)
-            code = int(code_m.group(1)) if code_m else None
-            if code == 23:
-                attest.unproven(
-                    f"The Workbench session cannot resolve the Connect host "
-                    f"{connect_url!r} (DNS failure — the URL the test host uses may "
-                    "differ from what the session can resolve, e.g. split-horizon DNS)"
-                )
-            if code == 24:
-                attest.unproven(
-                    f"The Workbench session does not trust the Connect TLS certificate "
-                    f"at {connect_url!r} (self-signed / internal CA not in the session's "
-                    "trust store); rsconnect would reject the connection"
-                )
-            if code == 25:
-                attest.unproven(
-                    f"The Workbench session cannot reach Connect at {connect_url!r} "
-                    "(connection refused/timeout — egress firewall or internal-only "
-                    "Connect hostname unreachable from the session)"
-                )
-            if code == 22:
-                attest.unproven(
-                    "Neither uv nor python3/python is available in the Workbench session"
-                )
-            if code == 26:
-                attest.unproven(
-                    "rsconnect-python could not be installed in the Workbench session "
-                    "(no PyPI or internal package mirror reachable — likely air-gapped)"
-                )
-            if code == 21:
-                attest.unproven(
-                    f"Could not download the Shiny manifest from "
-                    f"{shiny_bundle_spec['manifest_url']} or its main-branch fallback "
-                    f"{shiny_bundle_spec['manifest_url_fallback']} "
-                    "(network/firewall constraint, or the ref does not exist)"
-                )
-            raise
-        _log("deploy command returned")
-    finally:
-        # Tear down the throwaway venv and bundle regardless of deploy outcome.
-        for path, label in ((venv_dir, "venv"), (bundle_dir, "bundle")):
-            try:
-                terminal_run(
-                    page,
-                    f"rm -rf {path}",
-                    timeout=_VENV_QUICK_TIMEOUT_MS,
-                    readback_lang="python",
-                )
-            except ExecError:
-                warnings.warn(
-                    f"Failed to remove temporary {label} at {path}; "
-                    "manual cleanup may be required.",
-                    stacklevel=2,
-                )
+        if code == 24:
+            attest.unproven(
+                f"The Workbench session does not trust the Connect TLS certificate "
+                f"at {connect_url!r} (self-signed / internal CA not in the session's "
+                "trust store); rsconnect would reject the connection"
+            )
+        if code == 25:
+            attest.unproven(
+                f"The Workbench session cannot reach Connect at {connect_url!r} "
+                "(connection refused/timeout — egress firewall or internal-only "
+                "Connect hostname unreachable from the session)"
+            )
+        if code == 22:
+            attest.unproven("Neither uv nor python3/python is available in the Workbench session")
+        if code == 26:
+            attest.unproven(
+                "rsconnect-python could not be installed in the Workbench session "
+                "(no PyPI or internal package mirror reachable — likely air-gapped)"
+            )
+        if code == 21:
+            attest.unproven(
+                f"Could not download the Shiny manifest from "
+                f"{shiny_bundle_spec['manifest_url']} or its main-branch fallback "
+                f"{shiny_bundle_spec['manifest_url_fallback']} "
+                "(network/firewall constraint, or the ref does not exist)"
+            )
+        raise
+    _log("deploy command returned")
 
     # Primary: the GUID deploy_command echoed. rsconnect sets the Connect content
     # *name* to a slug derived from the bundle, not our --title, so a name lookup

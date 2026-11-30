@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from vip_tests.workbench.publish import deploy_command, parse_deployed_guid
+from vip_tests.workbench.publish import cleanup_trap, deploy_command, parse_deployed_guid
 
 _GUID = "3a683b3e-6a3b-4aec-ba18-32f3d48883e0"
 
@@ -83,3 +83,20 @@ def test_parse_falls_back_to_urls_and_build_log():
 @pytest.mark.parametrize("text", ["", "VIP_GUID=", "Job Key: yFWBS3DNX53cNCVp"])
 def test_parse_returns_none_without_a_guid(text):
     assert parse_deployed_guid(text) is None
+
+
+@pytest.mark.parametrize("body", ["true", "exit 25", "false", "rsconnect_missing_cmd"])
+def test_cleanup_trap_removes_paths_however_the_command_ends(tmp_path, body):
+    venv = tmp_path / "venv with space"
+    bundle = tmp_path / "bundle"
+    for d in (venv, bundle):
+        d.mkdir()
+        (d / "f").write_text("x", encoding="utf-8")
+    script = f"set -e; {cleanup_trap(str(bundle), str(venv))}{body}"
+    subprocess.run(  # the same subshell wrapping terminal_run uses
+        ["bash", "-c", f"( {script} ) > /dev/null 2>&1"],
+        check=False,
+        encoding="utf-8",
+    )
+    assert not venv.exists()
+    assert not bundle.exists()

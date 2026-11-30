@@ -39,6 +39,16 @@ def deploy_command(
     )
 
 
+def cleanup_trap(*paths: str) -> str:
+    """Return a shell snippet that removes *paths* when the command exits, success or not.
+
+    Cleanup runs inside the same terminal command as the deploy, so it needs no
+    second VS Code terminal round trip (and readback) that can fail on its own.
+    """
+    rm = "rm -rf " + " ".join(shlex.quote(p) for p in paths)
+    return f"trap {shlex.quote(rm)} EXIT; "
+
+
 def parse_deployed_guid(output: str) -> str | None:
     """Return the deployed content GUID from ``deploy_command`` output, or ``None``."""
     for pattern in (
