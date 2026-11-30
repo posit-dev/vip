@@ -11,11 +11,16 @@ from __future__ import annotations
 import os
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from vip_tests.workbench.publish import cleanup_trap, deploy_command, parse_deployed_guid
+
+_posix_shell = pytest.mark.skipif(
+    sys.platform == "win32", reason="runs the deploy command in a POSIX shell"
+)
 
 _GUID = "3a683b3e-6a3b-4aec-ba18-32f3d48883e0"
 
@@ -55,6 +60,7 @@ def _run(tmp_path: Path, *, tail: str, rc: int) -> subprocess.CompletedProcess[s
     )
 
 
+@_posix_shell
 def test_guid_is_first_line_and_output_is_short(tmp_path):
     out = _run(tmp_path, tail=f'echo "Direct content URL: https://c/content/{_GUID}/"', rc=0)
     assert out.returncode == 0
@@ -64,11 +70,13 @@ def test_guid_is_first_line_and_output_is_short(tmp_path):
     assert parse_deployed_guid(out.stdout) == _GUID
 
 
+@_posix_shell
 def test_guid_found_from_build_log_when_no_url_is_printed(tmp_path):
     out = _run(tmp_path, tail="true", rc=0)
     assert out.stdout.splitlines()[0] == f"VIP_GUID={_GUID}"
 
 
+@_posix_shell
 def test_rsconnect_failure_keeps_exit_status_and_tail(tmp_path):
     out = _run(tmp_path, tail='echo "Error: build failed"', rc=3)
     assert out.returncode == 3
@@ -85,6 +93,7 @@ def test_parse_returns_none_without_a_guid(text):
     assert parse_deployed_guid(text) is None
 
 
+@_posix_shell
 @pytest.mark.parametrize("body", ["true", "exit 25", "false", "rsconnect_missing_cmd"])
 def test_cleanup_trap_removes_paths_however_the_command_ends(tmp_path, body):
     venv = tmp_path / "venv with space"
