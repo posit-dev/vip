@@ -23,7 +23,13 @@ from vip_tests.workbench.conftest import (
     unique_session_name,
     workbench_login,
 )
+from vip_tests.workbench.exec import rstudio_eval
 from vip_tests.workbench.pages import ConsolePaneSelectors, RStudioSession
+from vip_tests.workbench.python_probe import (
+    PYTHON_VERSIONS_R_EXPR,
+    found_versions,
+    missing_versions,
+)
 
 pytestmark = pytest.mark.order(50)
 
@@ -35,6 +41,14 @@ _FILENAME = Path(__file__).name
     "Launched RStudio session reports an expected R version",
 )
 def test_r_version_in_session():
+    pass
+
+
+@scenario(
+    "test_runtime_versions.feature",
+    "Launched RStudio session can run each expected Python version",
+)
+def test_python_versions_in_session():
     pass
 
 
@@ -76,6 +90,12 @@ def user_logged_in(
 def r_versions_specified(expected_r_versions):
     if not expected_r_versions:
         attest.not_applicable("No expected R versions specified in vip.toml [runtimes]")
+
+
+@given("expected Python versions are specified in vip.toml")
+def python_versions_specified(expected_python_versions):
+    if not expected_python_versions:
+        attest.not_applicable("No expected Python versions specified in vip.toml [runtimes]")
 
 
 def _dismiss_dialog(page: Page) -> None:
@@ -185,7 +205,7 @@ def start_rstudio_session(
     session_name = unique_session_name(_FILENAME)
     session_context["name"] = session_name
     session_context["ide_type"] = "RStudio"
-    session_context["expected_r_version"] = expected_r_versions[0]
+    session_context["expected_r_version"] = expected_r_versions[0] if expected_r_versions else None
 
     # Select the RStudio Pro IDE tab so an RStudio session launches.  Without
     # this the dialog launches its default IDE (Positron on current Workbench),
@@ -224,6 +244,18 @@ def rstudio_reports_r_version(page: Page, session_context: dict):
     console_output = page.locator(ConsolePaneSelectors.OUTPUT)
     major = expected_version.split(".")[0]
     expect(console_output).to_contain_text(f'[1] "{major}"', timeout=TIMEOUT_IDE_LOAD)
+
+
+@then("each expected Python version runs inside the session")
+def python_versions_run_in_session(page: Page, expected_python_versions: list[str]):
+    expect(page.locator(RStudioSession.CONTAINER)).to_be_visible(timeout=TIMEOUT_IDE_LOAD)
+    output = rstudio_eval(page, PYTHON_VERSIONS_R_EXPR, timeout=TIMEOUT_IDE_LOAD)
+    missing = missing_versions(expected_python_versions, output)
+    assert not missing, (
+        f"Python versions not runnable in the session: {missing}. "
+        f"Found: {found_versions(output) or 'none'} (checked /opt/python/*/bin/python3 "
+        "and python3/python on PATH)"
+    )
 
 
 @then("the session is cleaned up")

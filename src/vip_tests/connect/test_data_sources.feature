@@ -4,6 +4,7 @@ Feature: Connect external data sources
   I want to verify that external data sources connect and function
   So that published content can access the databases and services it needs
 
+  @proves_connect_data_sources
   Scenario: External data sources are reachable from Connect
     Given Connect is accessible at the configured URL
     And external data sources are configured in vip.toml

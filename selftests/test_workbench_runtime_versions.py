@@ -82,11 +82,14 @@ class TestRuntimeVersionsFeatureFile:
         content = feature_path.read_text(encoding="utf-8")
         assert "@workbench" in content
 
-    def test_feature_has_one_scenario(self, feature_path):
+    def test_feature_has_the_r_and_python_scenarios(self, feature_path):
         from vip.gherkin import parse_feature_file
 
         result = parse_feature_file(feature_path)
-        assert len(result["scenarios"]) == 1
+        assert [s["title"] for s in result["scenarios"]] == [
+            "Launched RStudio session reports an expected R version",
+            "Launched RStudio session can run each expected Python version",
+        ]
 
     def test_feature_scenario_covers_r_version_in_session(self, feature_path):
         from vip.gherkin import parse_feature_file

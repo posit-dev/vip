@@ -27,6 +27,7 @@ Feature: Kubernetes session capacity and autoscaling
     Then all launched sessions reach Active state
     And I clean up all launched sessions
 
+  @proves_workbench_kubernetes_capacity
   Scenario: Sessions launched in quick succession all reach Active state
     Given Workbench is accessible and I am logged in
     And the Kubernetes cluster is configured
