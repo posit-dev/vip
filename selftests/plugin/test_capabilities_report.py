@@ -48,3 +48,32 @@ def test_examples_tag_reaches_results_json(selftest_pytester, workers):
         "connect.login": "not_checked",
         "connect.api_key": "not_checked",
     }
+
+
+_SETUP_FAILS = """
+import pytest
+
+@pytest.fixture
+def broken():
+    raise RuntimeError("fixture setup failed")
+
+@pytest.mark.proves_connect_login
+def test_login(broken):
+    pass
+"""
+
+
+@pytest.mark.parametrize("workers", [[], ["-n", "2"]], ids=["serial", "xdist"])
+def test_failed_setup_is_unproven_not_unchecked(selftest_pytester, workers):
+    """A tagged check whose fixture errored was attempted, so it must not read as deselected."""
+    selftest_pytester.makefile(".toml", vip=_TOML)
+    selftest_pytester.makepyfile(test_setup=_SETUP_FAILS)
+    report = selftest_pytester.path / "results.json"
+    result = selftest_pytester.runpytest(
+        "--vip-config=vip.toml", f"--vip-report={report}", *workers
+    )
+    result.assert_outcomes(errors=1)
+    data = json.loads(report.read_text(encoding="utf-8"))
+    caps = {c["id"]: c["status"] for c in data["capabilities"]}
+    assert caps["connect.login"] == "unproven"
+    assert [r["outcome"] for r in data["results"]] == ["failed"]

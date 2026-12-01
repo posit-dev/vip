@@ -318,7 +318,7 @@ def pytest_runtest_makereport(item: pytest.Item, call):  # noqa: ARG001
     report: pytest.TestReport = outcome.get_result()
     if state._active_config is None:
         return
-    if report.when == "call" or (report.when == "setup" and report.skipped):
+    if report.when == "call" or (report.when == "setup" and not report.passed):
         markers: list[str] = []
         try:
             markers = [m.name for m in item.iter_markers()]
@@ -397,7 +397,7 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     state._current_line_color = _outcome_color(report)
 
     # --- Result collection (for JSON report) ---
-    if report.when == "call" or (report.when == "setup" and report.skipped):
+    if report.when == "call" or (report.when == "setup" and not report.passed):
         results = state._active_config.stash.get(_results_key, None)
         if results is not None:
             longrepr_str = str(report.longrepr) if report.longrepr else None
