@@ -216,7 +216,7 @@ def git_config_available(vip_config):
         # git_test with a default (anonymous clone of a public repo) when the
         # [workbench.git_test] block is absent, so this should rarely fire —
         # it only guards direct construction of WorkbenchConfig (e.g. tests).
-        pytest.skip(
+        attest.not_applicable(
             "Git test config is not configured. "
             "Cloning a public repo needs only clone_url and auth_method='none' "
             "in a [workbench.git_test] block of vip.toml (no token required). "
@@ -224,24 +224,24 @@ def git_config_available(vip_config):
             "with VIP_GIT_TOKEN set in the environment."
         )
     if cfg.auth_method not in ("https-token", "none"):
-        pytest.skip(
+        attest.unproven(
             f"workbench.git_test.auth_method={cfg.auth_method!r} is not supported. "
             "Supported values: 'https-token', 'none'."
         )
     if not cfg.clone_url:
-        pytest.skip(
+        attest.not_applicable(
             "workbench.git_test.clone_url is empty. "
             "Set clone_url in the [workbench.git_test] block of vip.toml — "
             "a public repo needs only clone_url with auth_method='none' (no token)."
         )
     if _urlparse(cfg.clone_url).scheme != "https":
-        pytest.skip(
+        attest.unproven(
             f"workbench.git_test.clone_url scheme is not https: {cfg.clone_url!r}. "
             "Git test scenarios require an https:// clone URL "
             "(token injection for auth_method='https-token' relies on it)."
         )
     if cfg.auth_method == "https-token" and not cfg.token:
-        pytest.skip(
+        attest.unproven(
             "VIP_GIT_TOKEN is not set. "
             "Export VIP_GIT_TOKEN=<personal-access-token> before running Git test scenarios, "
             "or set auth_method='none' for an anonymous public-repo clone."
@@ -253,7 +253,7 @@ def git_config_available(vip_config):
 def git_config_supports_pushing(git_cfg):
     """Skip write scenarios under anonymous (read-only) auth."""
     if git_cfg.auth_method == "none":
-        pytest.skip(
+        attest.not_applicable(
             "workbench.git_test.auth_method='none' is anonymous (read-only). "
             "Push/commit scenarios require auth_method='https-token' with VIP_GIT_TOKEN set."
         )
@@ -310,7 +310,7 @@ def _cancel_dialog_and_skip(page: Page, reason: str) -> NoReturn:
                 pass
     except (PlaywrightTimeoutError, PlaywrightError):
         pass
-    pytest.skip(reason)
+    attest.not_applicable(reason)
 
 
 def _launch_and_join(page: Page, ide_name: str, git_session_ctx: dict) -> None:
@@ -333,7 +333,7 @@ def launch_rstudio(page: Page, git_session_ctx: dict):
     try:
         page.locator(RStudioSession.CONTAINER).wait_for(state="visible", timeout=_TIMEOUT_IDE_READY)
     except PlaywrightTimeoutError:
-        pytest.skip(
+        attest.not_applicable(
             "RStudio did not load within timeout — "
             "the IDE may not be installed on this Workbench instance"
         )
@@ -345,7 +345,7 @@ def launch_vscode(page: Page, git_session_ctx: dict):
     try:
         page.locator(VSCodeSession.WORKBENCH).wait_for(state="visible", timeout=_TIMEOUT_IDE_READY)
     except PlaywrightTimeoutError:
-        pytest.skip(
+        attest.not_applicable(
             "VS Code did not load within timeout — "
             "the IDE may not be installed on this Workbench instance"
         )

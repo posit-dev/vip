@@ -13,6 +13,7 @@ import pytest
 from playwright.sync_api import Page, expect
 from pytest_bdd import given, scenario, then, when
 
+from vip import attest
 from vip.clients.workbench_pages import Homepage, parse_workbench_version
 from vip.version import ProductVersion
 from vip_tests.workbench.conftest import (
@@ -35,7 +36,7 @@ def test_workbench_version():
 )
 def workbench_version_configured(vip_config):
     if not vip_config.workbench.version:
-        pytest.skip(
+        attest.not_applicable(
             "No Workbench version configured in vip.toml — "
             "set workbench.version to enable this check"
         )
@@ -52,7 +53,7 @@ def read_workbench_version(page: Page):
     footer_text = footer.inner_text().strip()
     running = parse_workbench_version(footer_text)
     if not running:
-        pytest.skip(
+        attest.unproven(
             "Could not parse a Workbench version from the homepage footer "
             f"(text was {footer_text!r}) — the footer format may have changed"
         )
@@ -68,7 +69,7 @@ def assert_workbench_version(workbench_running_version, workbench_expected_versi
         running = ProductVersion(workbench_running_version)
         expected = ProductVersion(workbench_expected_version)
     except ValueError as exc:
-        pytest.skip(
+        attest.unproven(
             f"Cannot compare Workbench versions (running="
             f"{workbench_running_version!r}, configured="
             f"{workbench_expected_version!r}): {exc}"

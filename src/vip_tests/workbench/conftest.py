@@ -21,8 +21,9 @@ import pytest
 from playwright.sync_api import Page
 from pytest_bdd import given
 
+from vip import attest
 from vip.config import VIPConfig
-from vip.plugin import _auth_session_key
+from vip.plugin import _auth_session_key, _classify_skip_reason, _extract_skip_reason
 
 # Re-exported for selftests/test_workbench_cleanup.py, which imports it from
 # here (not from vip.workbench_ui directly) to match the pre-move layout.
@@ -153,7 +154,8 @@ _IDE_DISPLAY_NAMES: dict[str, str] = {
     "positron": "Positron",
 }
 
-# Records each IDE's test_ide_launch.py outcome ("passed" / "failed" / "skipped")
+# Records each IDE's test_ide_launch.py outcome ("passed" / "failed" / "skipped" /
+# "unproven" -- a skip made with attest.unproven, kept apart from a not-applicable skip)
 # so test_ide_extensions.py can skip the extension checks for an IDE whose
 # launch test did not pass, instead of rediscovering "this IDE isn't
 # available" the expensive way -- launching a session and timing out after
@@ -243,10 +245,13 @@ def _record_ide_launch_outcome(outcomes: dict[str, str], ide: str, new_outcome: 
     with "passed" -- a launch that skipped or failed at an earlier phase must
     not look like it passed just because a later phase did. Any other
     transition (first record, or a later phase that is itself non-passed)
-    simply overwrites.
+    simply overwrites. An "unproven" skip is likewise never downgraded to a plain
+    "skipped".
     """
     previous = outcomes.get(ide)
     if previous is not None and previous != "passed" and new_outcome == "passed":
+        return
+    if previous == "unproven" and new_outcome == "skipped":
         return
     outcomes[ide] = new_outcome
 
@@ -292,7 +297,16 @@ def pytest_runtest_makereport(item: pytest.Item, call):
         return
     outcomes = item.config.stash.setdefault(_ide_launch_outcome_key, {})
     for ide in ide_markers:
-        _record_ide_launch_outcome(outcomes, ide, report.outcome)
+        _record_ide_launch_outcome(outcomes, ide, _launch_outcome(report))
+
+
+def _launch_outcome(report: pytest.TestReport) -> str:
+    """Return the report's outcome, or "unproven" for a skip made with ``attest.unproven``."""
+    if report.outcome == "skipped":
+        _, unproven = _classify_skip_reason(_extract_skip_reason(report.longrepr))
+        if unproven:
+            return "unproven"
+    return report.outcome
 
 
 def extract_repo_urls(output: str) -> list[str]:
@@ -412,10 +426,10 @@ def shiny_bundle_spec(connect_client) -> dict[str, str]:
     from vip import __version__
 
     if connect_client is None:
-        pytest.skip("Connect is not configured — cannot build the shared Shiny bundle")
+        attest.not_applicable("Connect is not configured — cannot build the shared Shiny bundle")
     r_versions = connect_client.r_versions()
     if not r_versions:
-        pytest.skip("No R versions available on Connect — cannot build the Shiny bundle")
+        attest.not_applicable("No R versions available on Connect — cannot build the Shiny bundle")
     return {
         "app_r": _SHINY_APP_R,
         "manifest_url": manifest_raw_url(f"v{__version__}"),

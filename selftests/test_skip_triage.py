@@ -42,13 +42,23 @@ TRIAGED_FILES = [
     "prerequisites/test_versions.py",
     "security/test_auth_policy.py",
     "security/test_https.py",
+    "workbench/conftest.py",
+    "workbench/login.py",
+    "workbench/test_chronicle.py",
+    "workbench/test_data_sources.py",
+    "workbench/test_git_ops.py",
+    "workbench/test_ide_extensions.py",
     "workbench/test_ide_launch.py",
     "workbench/test_ide_launch_api.py",
     "workbench/test_jobs.py",
+    "workbench/test_packages.py",
     "workbench/test_publish_to_connect.py",
+    "workbench/test_runtime_versions.py",
     "workbench/test_session_capacity.py",
     "workbench/test_session_capacity_k8s.py",
+    "workbench/test_session_idle.py",
     "workbench/test_sessions.py",
+    "workbench/test_version.py",
 ]
 
 # Tolerates whitespace anywhere the parser does, including a newline, so the

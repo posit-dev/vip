@@ -23,6 +23,7 @@ from playwright.sync_api import Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pytest_bdd import given, scenario, then, when
 
+from vip import attest
 from vip.clients.workbench_pages import Homepage, NewSessionDialog
 from vip.config import VIPConfig
 from vip_tests.workbench.conftest import (
@@ -98,7 +99,9 @@ def _skip_if_ide_launch_did_not_pass(request: pytest.FixtureRequest) -> None:
     outcomes = request.config.stash.get(_ide_launch_outcome_key, {})
     reason = _ide_extension_skip_reason(ide, outcomes.get(ide))
     if reason is not None:
-        pytest.skip(reason)
+        if outcomes.get(ide) == "skipped":
+            attest.not_applicable(reason)
+        attest.unproven(reason)
 
 
 # ---------------------------------------------------------------------------
@@ -229,7 +232,7 @@ def _dismiss_dialog_and_skip(page: Page, reason: str) -> NoReturn:
                 pass
     except (PlaywrightTimeoutError, PlaywrightError):
         pass
-    pytest.skip(reason)
+    attest.not_applicable(reason)
 
 
 @then("the session transitions to Active state")
@@ -254,7 +257,7 @@ def _expect_ide_or_skip(
     try:
         page.locator(locator_str).wait_for(state="visible", timeout=effective_timeout)
     except PlaywrightTimeoutError as exc:
-        pytest.skip(
+        attest.not_applicable(
             f"{ide_name} did not load within timeout — "
             f"the IDE may not be installed on this Workbench instance ({exc})"
         )
@@ -389,7 +392,7 @@ def jupyterlab_configured_extensions(page: Page, vip_config: VIPConfig):
 
     ext_tab = page.locator(JupyterLabSession.EXTENSION_MANAGER_TAB)
     if ext_tab.count() == 0:
-        pytest.skip(
+        attest.unproven(
             "JupyterLab Extension Manager is not available in this deployment. "
             "Cannot verify configured extensions."
         )

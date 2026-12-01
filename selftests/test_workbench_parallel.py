@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from filelock import FileLock
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
+from vip.attest import UNPROVEN_SENTINEL
 from vip_tests.workbench import barrier, login
 from vip_tests.workbench import conftest as wb
 
@@ -317,6 +319,29 @@ class TestRecordIdeLaunchOutcome:
         wb._record_ide_launch_outcome(outcomes, "vscode", "failed")
         wb._record_ide_launch_outcome(outcomes, "vscode", "passed")
         assert outcomes == {"vscode": "failed"}
+
+
+class TestLaunchOutcome:
+    @staticmethod
+    def _skip_report(reason: str):
+        return SimpleNamespace(outcome="skipped", longrepr=("f.py", 1, f"Skipped: {reason}"))
+
+    def test_unproven_skip_is_recorded_as_unproven(self):
+        report = self._skip_report(f"{UNPROVEN_SENTINEL}no kernel cards")
+        assert wb._launch_outcome(report) == "unproven"
+
+    def test_plain_skip_stays_skipped(self):
+        assert wb._launch_outcome(self._skip_report("IDE not installed")) == "skipped"
+
+    def test_non_skip_outcomes_pass_through(self):
+        report = SimpleNamespace(outcome="failed", longrepr="boom")
+        assert wb._launch_outcome(report) == "failed"
+
+    def test_later_skipped_never_downgrades_unproven(self):
+        outcomes: dict[str, str] = {}
+        wb._record_ide_launch_outcome(outcomes, "jupyter", "unproven")
+        wb._record_ide_launch_outcome(outcomes, "jupyter", "skipped")
+        assert outcomes == {"jupyter": "unproven"}
 
 
 class TestIdeExtensionSkipReason:
