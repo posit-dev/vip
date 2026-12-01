@@ -14,6 +14,7 @@ on:
       - '.github/actions/write-smoke-summary/**'
       - '.github/actions/rename-smoke-job/**'
       - '.github/actions/check-smoke-status/**'
+      - 'scripts/ci/expect_red.py'
   pull_request:
   # Scheduled/manual runs fan the suite out across the Workbench support window
   # (see the set-matrix job). PR/push runs stay single-version.
@@ -77,6 +78,7 @@ jobs:
               - '.github/actions/write-smoke-summary/**'
               - '.github/actions/rename-smoke-job/**'
               - '.github/actions/check-smoke-status/**'
+              - 'scripts/ci/expect_red.py'
 
   # Emit the Workbench version list for the product job. PR/push runs the
   # current release only (single required check, unchanged); scheduled/manual
@@ -347,6 +349,22 @@ jobs:
           VIP_TEST_PASSWORD: ${{ steps.workbench.outputs.WORKBENCH_PASSWORD }}
           VIP_TEST_USERNAME_PER_WORKER: "1"
           WORKERS: ${{ steps.workers.outputs.count }}
+
+      # A check that passes against a broken deployment proves nothing (#625). Rerun
+      # the login and reachability checks with a wrong password and an unreachable
+      # server; expect_red.py fails the job unless both go red. Runs on one worker
+      # without per-worker accounts, so it signs in as the configured user.
+      - name: Require the checks to fail against a broken deployment
+        run: |
+          VIP_TEST_PASSWORD=not-the-password uv run pytest src/vip_tests/workbench/test_auth.py \
+            -k test_workbench_login -n0 --vip-config=vip.toml --junitxml=red-password.xml || true
+          sed -E 's#^url = .*#url = "http://127.0.0.1:9"#' vip.toml > vip-unreachable.toml
+          uv run pytest src/vip_tests/prerequisites/test_components.py \
+            -n0 --vip-config=vip-unreachable.toml --junitxml=red-down.xml || true
+          status=0
+          uv run python scripts/ci/expect_red.py red-password.xml test_workbench_login || status=1
+          uv run python scripts/ci/expect_red.py red-down.xml "test_product_server_is_reachable[Workbench]" || status=1
+          exit "${status}"
 
       # Tolerant, unretried upload -- see connect-smoke.yml's "Upload test
       # results" step for the full rationale, including why no safe retry
