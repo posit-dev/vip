@@ -86,6 +86,19 @@ A scenario that needs a product but isn't a test *of* that product (a TLS probe 
 
 A `Given Connect is configured in vip.toml` step does not deselect on its own, including in a `Background:`. `selftests/test_requires_tags.py` fails if a feature file under `src/vip_tests` has one without a matching tag, and the plugin warns at collection time about any scenario, extensions included, whose product Given step has no matching tag.
 
+### Declared capabilities
+
+A pass/fail count covers only the tests that ran. `vip.capabilities` starts from the config instead: each capability `vip.toml` declares (a configured product is reachable, users can log in, email is enabled, Chronicle is enabled) should have a scenario that proves it. Tag that scenario with `@proves_<id>`, where `<id>` is the capability id with dots turned into underscores:
+
+```gherkin
+@proves_connect_login
+Scenario: User can log in via the web UI
+```
+
+For a Scenario Outline that proves a different capability per row, put the tag on each `Examples:` block, as `prerequisites/test_components.feature` does. At the end of a run each capability is verified (a tagged scenario passed), unproven (a tagged scenario ran but none passed, which includes a skip), or not checked (the run selected none of its scenarios, as with `--categories` or `-k`). The report shows the result in its Declared Capabilities section. It does not change the exit code yet.
+
+To add a capability, add it to `CATALOG` and `declared()` in `src/vip/capabilities.py`, then tag the scenario that proves it. `selftests/test_capabilities.py` fails until both halves exist.
+
 ### Version gating
 
 Use the `min_version` marker for features that only exist in certain product versions:

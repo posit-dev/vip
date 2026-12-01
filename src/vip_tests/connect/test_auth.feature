@@ -4,6 +4,7 @@ Feature: Connect authentication
   I want to verify that users can log in to Connect
   So that I know authentication is properly configured
 
+  @proves_connect_login
   Scenario: User can log in via the web UI
     Given Connect is accessible at the configured URL
     When a user navigates to the Connect login page
@@ -18,6 +19,7 @@ Feature: Connect authentication
     Then the user is not authenticated
 
   @api_auth
+  @proves_connect_api_key
   Scenario: API key authentication works
     Given Connect is accessible at the configured URL
     And a valid API key is configured

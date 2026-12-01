@@ -4,6 +4,7 @@ Feature: Connect email delivery
   I want to verify that Connect can send emails
   So that scheduled report delivery and notifications work
 
+  @proves_connect_email
   Scenario: Connect can send a test email
     Given Connect is accessible at the configured URL
     And email delivery is enabled

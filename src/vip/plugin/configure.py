@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from vip.capabilities import CATALOG, marker_name
 from vip.config import load_config
 from vip.detect import apply_versions
 from vip.fixtures import register as _register_fixtures
@@ -23,6 +24,7 @@ from vip.stash import (
     _auth_session_key,
     _ext_dirs_key,
     _results_key,
+    _selected_capabilities_key,
     _session_start_key,
     _vip_config_key,
 )
@@ -69,6 +71,8 @@ def pytest_configure(config: pytest.Config) -> None:
         config.addinivalue_line("filterwarnings", line)
 
     # Register markers
+    for cap in CATALOG.values():
+        config.addinivalue_line("markers", f"{marker_name(cap.id)}: proves {cap.label}")
     config.addinivalue_line("markers", "connect: tests for Posit Connect")
     config.addinivalue_line("markers", "workbench: tests for Posit Workbench")
     config.addinivalue_line("markers", "package_manager: tests for Posit Package Manager")
@@ -199,9 +203,13 @@ def pytest_testnodedown(node) -> None:
     written from the controller's config, which would otherwise report the
     version as unknown.
     """
-    found = getattr(node, "workeroutput", {}).get("vip_detected_versions")
+    workeroutput = getattr(node, "workeroutput", {})
+    found = workeroutput.get("vip_detected_versions")
     if found:
         apply_versions(node.config.stash[_vip_config_key], found)
+    selected = workeroutput.get("vip_selected_capabilities")
+    if selected:
+        node.config.stash.setdefault(_selected_capabilities_key, set()).update(selected)
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:

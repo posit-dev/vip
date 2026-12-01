@@ -10,6 +10,7 @@ Feature: Connect embedded Chronicle
   # running and ready to accept work. VIP verifies that a deployment which
   # declares Chronicle enabled reports both.
 
+  @proves_connect_chronicle
   Scenario: Chronicle reports enabled and ready
     Given Connect is accessible at the configured URL
     And Chronicle usage data collection is enabled

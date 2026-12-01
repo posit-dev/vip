@@ -4,6 +4,7 @@ Feature: Workbench authentication
   I want to verify that users can log in to Workbench
   So that I know authentication is properly configured
 
+  @proves_workbench_login
   Scenario: User can log in to Workbench via the web UI
     Given Workbench is accessible at the configured URL
     When a user navigates to the Workbench login page and enters valid credentials

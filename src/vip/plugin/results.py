@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from vip.capabilities import declared, evaluate
 from vip.output import warn
 
 try:
@@ -34,6 +35,7 @@ from vip.stash import (
     _auth_session_key,
     _results_key,
     _scenario_stash_key,
+    _selected_capabilities_key,
     _session_start_key,
     _version_na_key,
     _vip_config_key,
@@ -317,7 +319,7 @@ def pytest_runtest_makereport(item: pytest.Item, call):  # noqa: ARG001
     report: pytest.TestReport = outcome.get_result()
     if state._active_config is None:
         return
-    if report.when == "call" or (report.when == "setup" and report.skipped):
+    if report.when == "call" or (report.when == "setup" and not report.passed):
         markers: list[str] = []
         try:
             markers = [m.name for m in item.iter_markers()]
@@ -396,7 +398,7 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     state._current_line_color = _outcome_color(report)
 
     # --- Result collection (for JSON report) ---
-    if report.when == "call" or (report.when == "setup" and report.skipped):
+    if report.when == "call" or (report.when == "setup" and not report.passed):
         results = state._active_config.stash.get(_results_key, None)
         if results is not None:
             longrepr_str = str(report.longrepr) if report.longrepr else None
@@ -596,6 +598,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     # just ones that went through `--basic`.
     basic_mode = "not slow" in (session.config.getoption("markexpr", default="") or "")
 
+    selected_capabilities: set[str] = session.config.stash.get(_selected_capabilities_key, set())
     payload = {
         "generated_at": datetime.now(UTC).isoformat(),
         "deployment_name": cfg.deployment_name,
@@ -608,6 +611,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         "products": products,
         "settings": _run_settings(cfg),
         "results": results,
+        "capabilities": evaluate(declared(cfg), results, selected_capabilities),
     }
     base = _vip_base(session.config.getoption("--vip-base"))
     if base is not None:

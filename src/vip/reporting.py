@@ -128,6 +128,17 @@ class ProductInfo:
 
 
 @dataclass
+class CapabilityResult:
+    """One declared capability and whether the run proved it (see ``vip.capabilities``)."""
+
+    id: str = ""
+    label: str = ""
+    product: str = ""
+    status: str = ""
+    checks: list[str] = field(default_factory=list)
+
+
+@dataclass
 class ReportData:
     """The whole content of one VIP run's ``results.json``: products, results, provenance.
 
@@ -142,6 +153,8 @@ class ReportData:
     exit_status: int = 0
     products: list[ProductInfo] = field(default_factory=list)
     results: list[TestResult] = field(default_factory=list)
+    # Empty for a results.json written before capability attestation existed.
+    capabilities: list[CapabilityResult] = field(default_factory=list)
     # Provenance: what produced this report, so a customer archiving it as
     # evidence can tell which VIP version ran, how long it took, and whether
     # it was a full or `--basic` run. All default to None/unset rather than a
@@ -254,6 +267,16 @@ def load_results(path: str | Path) -> ReportData:
         exit_status=raw.get("exit_status", 0),
         products=products,
         results=results,
+        capabilities=[
+            CapabilityResult(
+                id=c.get("id", ""),
+                label=c.get("label", ""),
+                product=c.get("product", ""),
+                status=c.get("status", ""),
+                checks=list(c.get("checks", [])),
+            )
+            for c in raw.get("capabilities", [])
+        ],
         vip_version=raw.get("vip_version"),
         run_duration_seconds=raw.get("run_duration_seconds"),
         python_version=raw.get("python_version"),
