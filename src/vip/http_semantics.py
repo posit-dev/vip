@@ -28,3 +28,36 @@ def denied_by_external_gateway(resp: httpx.Response) -> bool:
         return False
     target = httpx.URL(loc)
     return bool(target.host) and target.host != resp.url.host
+
+
+def assert_unauthenticated_rejected(
+    resp: httpx.Response,
+    *,
+    accepted: tuple[int, ...] = (401, 403),
+    subject: str = "Unauthenticated request",
+) -> None:
+    """Fail unless *resp* shows an unauthenticated request was refused.
+
+    Only the listed denial statuses count. A 2xx (the endpoint is open), a
+    redirect, or a 5xx is not a refusal, so none of them may satisfy a check
+    that access control is enforced.
+    """
+    if resp.status_code not in accepted:
+        raise AssertionError(
+            f"{subject} returned HTTP {resp.status_code}; expected one of "
+            f"{', '.join(str(s) for s in accepted)}"
+        )
+
+
+def assert_authenticated_ok(
+    resp: httpx.Response, *, subject: str = "Authenticated request"
+) -> None:
+    """Fail unless *resp* is a 2xx, i.e. the credentials were actually accepted.
+
+    A redirect (typically to a login page) or any 4xx/5xx means the caller did
+    not get in, so `< 400` is not enough to claim authentication worked.
+    """
+    if not 200 <= resp.status_code < 300:
+        raise AssertionError(
+            f"{subject} failed with HTTP {resp.status_code}; expected a 2xx response"
+        )

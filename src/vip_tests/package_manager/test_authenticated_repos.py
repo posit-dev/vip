@@ -11,6 +11,7 @@ import httpx
 from pytest_bdd import given, scenario, then, when
 
 from vip import attest
+from vip.http_semantics import assert_authenticated_ok, assert_unauthenticated_rejected
 
 
 @scenario("test_authenticated_repos.feature", "At least one authenticated repository is configured")
@@ -104,13 +105,13 @@ def auth_repos_exist(auth_repo_list):
 
 @then("access is denied")
 def access_denied(unauth_response):
-    assert unauth_response.status_code in (401, 403, 404), (
-        f"Expected 401/403/404 from unauthenticated request, got {unauth_response.status_code}"
+    assert_unauthenticated_rejected(
+        unauth_response,
+        accepted=(401, 403, 404),
+        subject="Unauthenticated request to the authenticated repository",
     )
 
 
 @then("the repository responds successfully")
 def repo_responds(auth_response):
-    assert auth_response.status_code < 400, (
-        f"Authenticated request to repo failed with HTTP {auth_response.status_code}"
-    )
+    assert_authenticated_ok(auth_response, subject="Authenticated request to the repository")

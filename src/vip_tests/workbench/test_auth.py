@@ -2,20 +2,18 @@
 
 from __future__ import annotations
 
-import re
-
 import pytest
 from playwright.sync_api import Browser, Page, expect
 from pytest_bdd import given, scenario, then, when
 
 from vip import attest
-from vip.clients.workbench_pages import Homepage, LoginPage
+from vip.clients.workbench_pages import Homepage
 from vip.plugin import _auth_session_key
 from vip_tests.workbench.barrier import SIGNOUT_BARRIER_TIMEOUT, wait_for_other_workers
 from vip_tests.workbench.conftest import (
     TIMEOUT_DIALOG,
-    TIMEOUT_PAGE_LOAD,
     assert_homepage_loaded,
+    assert_signed_out,
     restore_shared_session,
     workbench_login,
 )
@@ -186,17 +184,4 @@ def sign_out(page: Page, _other_workers_finished, _restore_session_after_signout
 
 @then("I am redirected to the Workbench login page")
 def redirected_to_login_page(page: Page):
-    """Verify the login page is shown after sign-out.
-
-    Password deployments render the native form (``#username``); SSO/OIDC
-    deployments render a "Sign in with <provider>" page that has no username
-    field. Accept either affordance, and fall back to the login URL so the
-    check is independent of the configured auth provider.
-    """
-    username = page.locator(LoginPage.USERNAME)
-    sign_in_button = page.get_by_role("button", name=re.compile(r"sign in", re.IGNORECASE))
-    username_or_signin = username.or_(sign_in_button)
-    try:
-        username_or_signin.wait_for(state="visible", timeout=TIMEOUT_PAGE_LOAD)
-    except Exception:  # noqa: BLE001
-        expect(page).to_have_url(re.compile(r"sign-in|login|auth"), timeout=TIMEOUT_PAGE_LOAD)
+    assert_signed_out(page)

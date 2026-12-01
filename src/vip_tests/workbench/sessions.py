@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 import warnings
 from typing import NoReturn
@@ -13,7 +14,7 @@ from playwright.sync_api import Locator, Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from vip import attest
-from vip.clients.workbench_pages import Homepage
+from vip.clients.workbench_pages import Homepage, LoginPage
 from vip_tests.workbench.pages import VSCodeSession
 from vip_tests.workbench.timeouts import (
     _SESSION_POLL_INTERVAL,
@@ -107,6 +108,27 @@ def assert_homepage_loaded(page: Page) -> None:
     """
     expect(page.locator(Homepage.POSIT_LOGO)).to_be_visible(timeout=TIMEOUT_PAGE_LOAD)
     expect(page.locator(Homepage.NEW_SESSION_BUTTON).first).to_be_visible(timeout=TIMEOUT_PAGE_LOAD)
+
+
+def assert_signed_out(page: Page) -> None:
+    """Assert the browser is signed out: a login affordance shows and the homepage does not.
+
+    Password deployments render the native form (``#username``); SSO/OIDC
+    deployments render a "Sign in with <provider>" page that has no username
+    field. Accept either affordance, and fall back to the login URL so the
+    check is independent of the configured auth provider. The homepage logo must
+    also be gone, so a page that merely shows a sign-in control while still
+    authenticated cannot pass.
+    """
+    username = page.locator(LoginPage.USERNAME)
+    sign_in_button = page.get_by_role("button", name=re.compile(r"sign in", re.IGNORECASE))
+    try:
+        username.or_(sign_in_button).wait_for(state="visible", timeout=TIMEOUT_PAGE_LOAD)
+    except Exception:  # noqa: BLE001
+        expect(page).to_have_url(re.compile(r"sign-in|login|auth"), timeout=TIMEOUT_PAGE_LOAD)
+    assert not page.locator(Homepage.POSIT_LOGO).is_visible(), (
+        "Workbench homepage is still visible after sign-out"
+    )
 
 
 def _session_failure_message(name: str, state: str, *, expected: str = "Active") -> str:
