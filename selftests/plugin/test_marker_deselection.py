@@ -591,6 +591,100 @@ class TestPluginIntegration:
         # No N/A warning for this path — the version is known, just too old.
         assert "cannot evaluate min_version" not in result.stdout.str()
 
+    def test_detected_version_satisfies_the_gate(self, selftest_pytester, monkeypatch):
+        """With no declared version, the version the server reports gates the test."""
+        from vip.plugin import selection
+
+        monkeypatch.setattr(
+            selection, "detect_versions", lambda cfg, **_kw: {"connect": "2026.11.0"}
+        )
+        selftest_pytester.makefile(
+            ".toml",
+            vip=(
+                '[general]\ndeployment_name = "Selftest"\n[connect]\nurl = "https://example.com"\n'
+            ),
+        )
+        selftest_pytester.makepyfile(
+            """
+            import pytest
+
+            @pytest.mark.min_version(product="connect", version="2026.06.0")
+            def test_needs_recent_connect():
+                assert True
+
+            @pytest.mark.min_version(product="connect", version="2027.01.0")
+            def test_needs_future_connect():
+                assert True
+            """
+        )
+        result = selftest_pytester.runpytest_inprocess(
+            "--vip-config=vip.toml", "-n0", "--vip-verbose", "-v", "-rs"
+        )
+        result.assert_outcomes(passed=1, skipped=1)
+        result.stdout.fnmatch_lines(["*connect version 2026.11.0 < required 2027.01.0*"])
+        assert "cannot evaluate min_version" not in result.stdout.str()
+
+    def test_collect_only_does_not_detect(self, selftest_pytester, monkeypatch):
+        """CI collects against vip.toml.example; a dry run must never dial out."""
+        from vip.plugin import selection
+
+        def no_network(*_args, **_kwargs):
+            raise AssertionError("--collect-only must not dial out")
+
+        monkeypatch.setattr(selection, "detect_versions", no_network)
+        selftest_pytester.makefile(
+            ".toml",
+            vip=(
+                '[general]\ndeployment_name = "Selftest"\n[connect]\nurl = "https://example.com"\n'
+            ),
+        )
+        selftest_pytester.makepyfile(
+            """
+            import pytest
+
+            @pytest.mark.min_version(product="connect", version="2026.06.0")
+            def test_needs_recent_connect():
+                assert True
+            """
+        )
+        result = selftest_pytester.runpytest_inprocess(
+            "--vip-config=vip.toml", "-n0", "--collect-only"
+        )
+        assert result.ret == 0
+
+    def test_deselected_gated_test_does_not_detect(self, selftest_pytester, monkeypatch):
+        """Detection runs on the final selection, so a gated test removed by -k
+        never triggers a request to the server.
+        """
+        from vip.plugin import selection
+
+        def no_network(*_args, **_kwargs):
+            raise AssertionError("a deselected test must not trigger detection")
+
+        monkeypatch.setattr(selection, "detect_versions", no_network)
+        selftest_pytester.makefile(
+            ".toml",
+            vip=(
+                '[general]\ndeployment_name = "Selftest"\n[connect]\nurl = "https://example.com"\n'
+            ),
+        )
+        selftest_pytester.makepyfile(
+            """
+            import pytest
+
+            @pytest.mark.min_version(product="connect", version="2026.06.0")
+            def test_gated():
+                assert True
+
+            def test_ungated():
+                assert True
+            """
+        )
+        result = selftest_pytester.runpytest_inprocess(
+            "--vip-config=vip.toml", "-n0", "-k", "ungated"
+        )
+        result.assert_outcomes(passed=1)
+
     def test_extension_dirs_collected(self, selftest_pytester, tmp_path):
         ext_dir = tmp_path / "ext_tests"
         ext_dir.mkdir()

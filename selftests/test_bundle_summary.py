@@ -256,6 +256,9 @@ def test_fields_left_out_of_the_summary_that_are_not_secrets_are_pinned():
         "connect.url_scheme_inferred",
         "workbench.url_scheme_inferred",
         "package_manager.url_scheme_inferred",
+        "connect.detected_version",
+        "workbench.detected_version",
+        "package_manager.detected_version",
     } == EXCLUDED_FIELDS - SECRET_FIELDS
 
 

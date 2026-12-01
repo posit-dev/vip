@@ -81,8 +81,10 @@ run against a `None` client and fail. Add the tag.
 Use `@pytest.mark.min_version(product="connect", version="2024.09.0")` on a
 `@scenario` function to skip a scenario when the deployed product version is
 below the given one. `product` is one of `connect`, `workbench`,
-`package_manager`. When the deployed version can't be determined, the test
-is skipped and flagged N/A-by-version rather than run optimistically.
+`package_manager`. The deployed version comes from vip.toml; when it is not
+set there, VIP asks Connect and Package Manager for it (Workbench must be
+declared). When the deployed version can't be determined, the test is skipped
+and flagged N/A-by-version rather than run optimistically.
 
 ## Public fixtures (from VIP core)
 

@@ -10,13 +10,14 @@ from pathlib import Path
 import pytest
 
 from vip.config import VIPConfig
+from vip.detect import apply_versions, detect_versions
 from vip.plugin.results import (
     _PRODUCT_MARKERS,
     _REQUIRES_MARKERS,
     _scenario_given_steps,
     _stash_scenario_metadata,
 )
-from vip.stash import _version_na_key, _vip_config_key
+from vip.stash import _auth_session_key, _version_na_key, _vip_config_key
 from vip.version import ProductVersion
 
 
@@ -56,7 +57,6 @@ def pytest_collection_modifyitems(
         if api_auth and _requires_auth(item) and not _is_api_auth_only(item):
             deselected.append(item)
             continue
-        _maybe_skip_for_version(item, vip_cfg)
         _assign_xdist_group(item)
         _stash_scenario_metadata(item)
         if item.get_closest_marker("prerequisites"):
@@ -180,6 +180,58 @@ def _is_api_auth_only(item: pytest.Item) -> bool:
     return item.get_closest_marker("api_auth") is not None
 
 
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """Apply ``min_version`` skips to the final selection.
+
+    This runs after every deselection (product, auth mode, ``-k``, ``-m`` and
+    ``--categories``), so version detection only asks about tests that will
+    actually run.
+    """
+    vip_cfg: VIPConfig = session.config.stash[_vip_config_key]
+    _detect_gated_versions(session.config, session.items, vip_cfg)
+    for item in session.items:
+        _maybe_skip_for_version(item, vip_cfg)
+
+
+def _min_version_product(item: pytest.Item) -> tuple[str | None, str | None]:
+    """Return the ``(product, version)`` of *item*'s ``min_version`` marker, if any."""
+    marker = item.get_closest_marker("min_version")
+    if marker is None:
+        return None, None
+    product = marker.kwargs.get("product") or (marker.args[0] if marker.args else None)
+    version = marker.kwargs.get("version") or (marker.args[1] if len(marker.args) > 1 else None)
+    return product, version
+
+
+def _detect_gated_versions(config: pytest.Config, items: list[pytest.Item], cfg: VIPConfig) -> None:
+    """Ask the server for each product version a collected ``min_version`` gate needs.
+
+    Only products that some item gates on, that are configured, and that have no
+    declared version are probed, so a run without version-gated tests makes no
+    extra requests. Under xdist this runs once per worker, which is where
+    collection happens.
+    """
+    needed = {
+        product
+        for product, _ in map(_min_version_product, items)
+        if product in ("connect", "package_manager")
+        and cfg.product_config(product).is_configured
+        and not cfg.product_config(product).effective_version
+    }
+    # A --collect-only dry run (CI collects against vip.toml.example) must never dial out.
+    if not needed or config.option.collectonly:
+        return
+    session = config.stash.get(_auth_session_key, None)
+    cookies = session.load_cookies() if session is not None else None
+    found = detect_versions(cfg, cookies=cookies, products=needed)
+    apply_versions(cfg, found)
+    # Under xdist the controller writes results.json from its own config, so a
+    # worker hands its detected versions back through workeroutput.
+    workeroutput = getattr(config, "workeroutput", None)
+    if workeroutput is not None:
+        workeroutput["vip_detected_versions"] = found
+
+
 def _maybe_skip_for_version(item: pytest.Item, cfg: VIPConfig) -> None:
     """Skip *item* when its ``min_version`` marker requirement is not met.
 
@@ -190,12 +242,7 @@ def _maybe_skip_for_version(item: pytest.Item, cfg: VIPConfig) -> None:
     skip. This surfaces version-detection gaps in the report instead of
     hiding them behind a possibly-spurious pass or a generic "skipped".
     """
-    marker = item.get_closest_marker("min_version")
-    if marker is None:
-        return
-
-    product = marker.kwargs.get("product") or (marker.args[0] if marker.args else None)
-    version = marker.kwargs.get("version") or (marker.args[1] if len(marker.args) > 1 else None)
+    product, version = _min_version_product(item)
     if not product or not version:
         return
 
@@ -204,15 +251,16 @@ def _maybe_skip_for_version(item: pytest.Item, cfg: VIPConfig) -> None:
     except ValueError:
         return
 
-    if pc.version is None:
+    deployed_raw = pc.effective_version
+    if deployed_raw is None:
         _skip_version_unknown(item, product, version, reason="version unknown")
         return
 
     try:
-        deployed = ProductVersion(pc.version)
+        deployed = ProductVersion(deployed_raw)
     except ValueError:
         _skip_version_unknown(
-            item, product, version, reason=f"deployed version {pc.version!r} is unparseable"
+            item, product, version, reason=f"deployed version {deployed_raw!r} is unparseable"
         )
         return
 
@@ -226,7 +274,7 @@ def _maybe_skip_for_version(item: pytest.Item, cfg: VIPConfig) -> None:
 
     if deployed < required:
         item.add_marker(
-            pytest.mark.skip(reason=f"{product} version {pc.version} < required {version}")
+            pytest.mark.skip(reason=f"{product} version {deployed_raw} < required {version}")
         )
 
 

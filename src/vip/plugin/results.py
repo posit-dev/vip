@@ -580,7 +580,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         products[name] = {
             "enabled": pc.enabled,
             "url": pc.url,
-            "version": pc.version,
+            "version": pc.effective_version,
             "configured": pc.is_configured,
         }
 

@@ -33,6 +33,9 @@ EXCLUDED_FIELDS = SECRET_FIELDS | frozenset(
         "connect.url_scheme_inferred",
         "workbench.url_scheme_inferred",
         "package_manager.url_scheme_inferred",
+        "connect.detected_version",
+        "workbench.detected_version",
+        "package_manager.detected_version",
     }
 )
 SUMMARIZED_FIELDS = frozenset(
