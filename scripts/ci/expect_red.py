@@ -18,7 +18,11 @@ from pathlib import Path
 
 
 def outcomes(report: Path) -> dict[str, str]:
-    """Map each test case name in *report* to passed, skipped or red."""
+    """Map each test case in *report*, as ``classname::name``, to passed, skipped or red.
+
+    Keyed on the class too, so two cases that share a name cannot overwrite each
+    other and hide a pass behind a later failure.
+    """
     result: dict[str, str] = {}
     for case in ET.parse(report).getroot().iter("testcase"):
         tags = {child.tag for child in case}
@@ -28,7 +32,7 @@ def outcomes(report: Path) -> dict[str, str]:
             outcome = "skipped"
         else:
             outcome = "passed"
-        result[case.get("name", "")] = outcome
+        result[f"{case.get('classname', '')}::{case.get('name', '')}"] = outcome
     return result
 
 

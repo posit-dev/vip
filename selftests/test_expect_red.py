@@ -16,6 +16,8 @@ _REPORT = """<testsuites><testsuite>
 <testcase classname="t" name="test_reach[Workbench]"><error message="setup"/></testcase>
 <testcase classname="t" name="test_login_api"><skipped message="unproven"/></testcase>
 <testcase classname="t" name="test_login_ui"/>
+<testcase classname="a" name="test_dup"/>
+<testcase classname="b" name="test_dup"><failure message="boom"/></testcase>
 </testsuite></testsuites>"""
 
 
@@ -50,6 +52,12 @@ def test_a_name_that_matches_nothing_fails(tmp_path, capsys):
     code, out = _run(tmp_path, capsys, "test_renamed_away")
     assert code == 1
     assert "no test case matched" in out
+
+
+def test_a_pass_is_not_hidden_by_a_later_case_with_the_same_name(tmp_path, capsys):
+    code, out = _run(tmp_path, capsys, "test_dup")
+    assert code == 1
+    assert "a::test_dup: passed" in out
 
 
 def test_every_match_must_be_red(tmp_path, capsys):
