@@ -54,7 +54,6 @@ CATALOG: dict[str, Capability] = {
             "Workbench sessions have the expected Python versions",
             "workbench",
         ),
-        Capability("connect.data_sources", "Connect reaches the data sources", "connect"),
         Capability("workbench.data_sources", "Workbench reaches the data sources", "workbench"),
         Capability(
             "workbench.extensions_vscode", "VS Code has the required extensions", "workbench"
@@ -123,8 +122,6 @@ def declared(cfg: VIPConfig) -> list[Capability]:
             ids.append("connect.r_versions")
         if runtimes.python_versions:
             ids.append("connect.python_versions")
-        if cfg.data_sources:
-            ids.append("connect.data_sources")
     if cfg.workbench.is_configured:
         ids += _workbench_ids(cfg)
     if cfg.package_manager.is_configured:

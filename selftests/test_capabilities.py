@@ -61,11 +61,13 @@ class TestDeclared:
         assert {
             "connect.r_versions",
             "connect.python_versions",
-            "connect.data_sources",
             "workbench.r_versions",
             "workbench.python_versions",
             "workbench.data_sources",
         } <= ids
+        # The Connect data-source scenario runs from the VIP runner, so it cannot
+        # prove that Connect reaches the sources; no capability claims it.
+        assert "connect.data_sources" not in ids
 
     def test_workbench_options_declare_their_capabilities(self):
         cfg = _cfg(workbench=True)

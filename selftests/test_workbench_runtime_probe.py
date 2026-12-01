@@ -1,9 +1,10 @@
-"""Tests for the in-session Workbench Python version probe."""
+"""Tests for the in-session Workbench R and Python version probes."""
 
 from __future__ import annotations
 
-from vip_tests.workbench.python_probe import (
+from vip_tests.workbench.runtime_probe import (
     PYTHON_VERSIONS_R_EXPR,
+    R_VERSIONS_R_EXPR,
     found_versions,
     missing_versions,
 )
@@ -36,3 +37,23 @@ def test_the_probe_is_one_console_line():
     """rstudio_eval types the expression as a single line."""
     assert "\n" not in PYTHON_VERSIONS_R_EXPR
     assert "/opt/python/*/bin/python3" in PYTHON_VERSIONS_R_EXPR
+
+
+_R_OUTPUT = (
+    'R version 4.5.2 (2025-10-31) -- "Not Part in a Rumble";'
+    'R version 4.4.3 (2025-02-28) -- "Trophy Case"'
+)
+
+
+def test_r_versions_are_found():
+    assert found_versions(_R_OUTPUT, "r") == ["4.4.3", "4.5.2"]
+
+
+def test_every_declared_r_version_must_be_present_in_full():
+    """The old check compared only the major version, so 4.99.0 passed on any R 4."""
+    assert missing_versions(["4.5.2", "4.99.0"], _R_OUTPUT, "r") == ["4.99.0"]
+
+
+def test_the_r_probe_is_one_console_line():
+    assert "\n" not in R_VERSIONS_R_EXPR
+    assert "/opt/R/*/bin/R" in R_VERSIONS_R_EXPR

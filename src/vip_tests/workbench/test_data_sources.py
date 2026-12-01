@@ -11,6 +11,7 @@ from pytest_bdd import given, scenario, then, when
 
 from vip import attest
 from vip.clients.workbench_pages import Homepage, NewSessionDialog
+from vip_tests.helpers import _extract_host_port
 from vip_tests.workbench.conftest import (
     TIMEOUT_DIALOG,
     TIMEOUT_IDE_LOAD,
@@ -122,6 +123,29 @@ def _check_http_source_in_r(page: Page, url: str) -> tuple[bool, str | None]:
     return False, "No response from R console"
 
 
+def _check_tcp_source_in_r(page: Page, host: str, port: int) -> tuple[bool, str | None]:
+    """Open a TCP connection to *host*:*port* from within a Workbench session.
+
+    Base R's socketConnection needs no packages, so this proves the session's
+    network path to a database without its driver.
+    """
+    r_code = (
+        "tryCatch({"
+        f"  con <- socketConnection(host='{host}', port={port}, open='r+', timeout=10);"
+        "  close(con);"
+        "  cat('VIP_TCP_OK\\n')"
+        "}, error=function(e) cat('VIP_TCP_ERR:', conditionMessage(e), '\\n'))"
+    )
+    output = _execute_r_command(page, r_code)
+    if "VIP_TCP_OK" in output:
+        return True, None
+    for line in output.splitlines():
+        if "VIP_TCP_ERR:" in line:
+            reason = line.split("VIP_TCP_ERR:", 1)[-1].strip()
+            return False, f"TCP connect to {host}:{port} failed: {reason}"
+    return False, f"TCP connect to {host}:{port}: no response from R console"
+
+
 @when("I verify data source connectivity", target_fixture="ds_results")
 def verify_connectivity(
     page: Page,
@@ -162,13 +186,14 @@ def verify_connectivity(
         result: dict = {"name": ds.name, "type": ds.type, "ok": False, "error": None}
 
         if ds.type not in _HTTP_TYPES:
-            # Non-HTTP data sources require DB drivers not available in every R session;
-            # mark as individually skipped rather than failing or skipping the whole test.
-            result["ok"] = True
-            result["error"] = (
-                f"Skipped: connectivity check for type {ds.type!r} requires DB drivers "
-                "not mandated by VIP. Verify manually."
-            )
+            # No DB drivers are assumed in the session, so open a TCP connection to
+            # the server's host and port from inside it instead.
+            host_port = _extract_host_port(ds.connection_string or "", ds.type)
+            if host_port is None:
+                result["unprobed"] = True
+                result["error"] = "Could not parse host:port from the connection string"
+            else:
+                result["ok"], result["error"] = _check_tcp_source_in_r(page, *host_port)
             results.append(result)
             continue
 
@@ -182,5 +207,8 @@ def verify_connectivity(
 
 @then("all data sources are reachable")
 def all_reachable(ds_results):
-    failures = [r for r in ds_results if not r["ok"]]
+    failures = [r for r in ds_results if not r["ok"] and not r.get("unprobed")]
     assert not failures, f"Data source failures: {failures}"
+    unprobed = [r for r in ds_results if r.get("unprobed")]
+    if unprobed:
+        attest.unproven(f"Data sources VIP could not probe from the session: {unprobed}")

@@ -10,3 +10,4 @@ Feature: Session launch capacity
     When I launch sessions with the test resource profile
     Then all launched sessions reach Active state
     And I clean up all launched sessions
+    And every configured resource profile was exercised

@@ -87,7 +87,7 @@ class TestRuntimeVersionsFeatureFile:
 
         result = parse_feature_file(feature_path)
         assert [s["title"] for s in result["scenarios"]] == [
-            "Launched RStudio session reports an expected R version",
+            "Launched RStudio session can run each expected R version",
             "Launched RStudio session can run each expected Python version",
         ]
 

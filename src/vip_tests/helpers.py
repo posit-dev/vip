@@ -112,12 +112,11 @@ def check_data_source_connectivity(data_sources, verify: bool | str = True) -> l
                         result["error"] = f"TCP connect to {host}:{port} failed: {err}"
                 else:
                     # Cannot parse host:port (e.g. embedded DB or unusual
-                    # connection string format).  Record config presence as
-                    # the only available signal and document the limitation.
-                    result["ok"] = True
+                    # connection string format), so nothing was checked.
+                    result["unprobed"] = True
                     result["error"] = (
                         "Could not parse host:port from connection string; "
-                        "only config presence was verified (no TCP check possible)."
+                        "no connectivity check was possible."
                     )
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             result["error"] = str(exc)

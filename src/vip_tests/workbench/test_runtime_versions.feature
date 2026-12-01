@@ -5,12 +5,12 @@ Feature: Workbench R and Python runtime versions
   So that users get the correct runtime
 
   @proves_workbench_r_versions
-  Scenario: Launched RStudio session reports an expected R version
+  Scenario: Launched RStudio session can run each expected R version
     Given the user is logged in to Workbench
     And expected R versions are specified in vip.toml
     When the user starts a new RStudio session
     Then the session transitions to Active state
-    And the RStudio console reports the expected R version
+    And each expected R version runs inside the session
     And the session is cleaned up
 
   @proves_workbench_python_versions
