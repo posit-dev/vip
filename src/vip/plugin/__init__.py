@@ -25,7 +25,12 @@ would be a frozen copy.
 """
 
 from vip.plugin.auth import _restore_worker_auth
-from vip.plugin.configure import pytest_configure, pytest_configure_node, pytest_sessionstart
+from vip.plugin.configure import (
+    pytest_configure,
+    pytest_configure_node,
+    pytest_sessionstart,
+    pytest_testnodedown,
+)
 from vip.plugin.options import pytest_addoption
 from vip.plugin.results import (
     EXIT_UNPROVEN,
@@ -66,6 +71,7 @@ __all__ = [
     "pytest_collection_modifyitems",
     "pytest_configure",
     "pytest_configure_node",
+    "pytest_testnodedown",
     "pytest_runtest_logreport",
     "pytest_runtest_logstart",
     "pytest_runtest_makereport",

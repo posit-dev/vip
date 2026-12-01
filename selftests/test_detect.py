@@ -91,3 +91,79 @@ def test_connect_without_credentials_is_not_probed(monkeypatch):
     monkeypatch.setattr(detect, "ConnectClient", no_client)
 
     assert detect._connect_version(_cfg(api_key=""), None) is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [[], None, "2026.11.0", {"version": 2026}, {"version": ["2026.11.0"]}],
+    ids=["list", "null", "string", "int-version", "list-version"],
+)
+def test_malformed_payload_raises_value_error(payload):
+    """ValueError is what detect_versions turns into a warning; anything else
+    (AttributeError on a list) would abort collection.
+    """
+    with pytest.raises(ValueError, match=r"expected a JSON object|not a string"):
+        detect._version_field(payload)
+
+
+@pytest.mark.parametrize("payload", [{}, {"version": None}, {"version": ""}])
+def test_missing_version_is_unknown(payload):
+    assert detect._version_field(payload) is None
+
+
+def test_malformed_response_warns_instead_of_crashing(monkeypatch):
+    class FakePM:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def status(self):
+            return ["not", "an", "object"]
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(detect, "resolve_url_scheme", lambda pc, **_kw: pc.url)
+    monkeypatch.setattr(detect, "PackageManagerClient", FakePM)
+    monkeypatch.setattr(detect, "_connect_version", lambda cfg, cookies: None)
+
+    with pytest.warns(UserWarning, match="could not detect the package_manager version"):
+        assert detect.detect_versions(_cfg()) == {}
+
+
+def test_controller_records_versions_a_worker_detected():
+    """results.json is written from the controller config; without this hook a
+    version detected on a worker is reported as null.
+    """
+    from types import SimpleNamespace
+
+    from vip.plugin import pytest_testnodedown
+    from vip.stash import _vip_config_key
+
+    cfg = _cfg()
+    node = SimpleNamespace(
+        config=SimpleNamespace(stash={_vip_config_key: cfg}),
+        workeroutput={"vip_detected_versions": {"connect": "2026.10.1"}},
+    )
+
+    pytest_testnodedown(node)
+
+    assert cfg.connect.effective_version == "2026.10.1"
+    assert cfg.connect.version is None
+
+
+def test_worker_hands_detected_versions_back(monkeypatch):
+    from types import SimpleNamespace
+
+    from vip.plugin import selection
+
+    monkeypatch.setattr(selection, "detect_versions", lambda cfg, **_kw: {"connect": "2026.10.1"})
+    cfg = _cfg()
+    marker = SimpleNamespace(kwargs={"product": "connect", "version": "2026.06.0"}, args=())
+    item = SimpleNamespace(
+        get_closest_marker=lambda name: marker if name == "min_version" else None
+    )
+    config = SimpleNamespace(stash={}, option=SimpleNamespace(collectonly=False), workeroutput={})
+
+    selection._detect_gated_versions(config, [item], cfg)
+
+    assert config.workeroutput["vip_detected_versions"] == {"connect": "2026.10.1"}

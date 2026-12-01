@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from vip.config import load_config
+from vip.detect import apply_versions
 from vip.fixtures import register as _register_fixtures
 from vip.output import configure_logging
 from vip.plugin import state
@@ -189,6 +190,18 @@ def pytest_configure_node(node) -> None:
         node.workerinput["vip_connect_url"] = auth._connect_url
         node.workerinput["vip_workbench_url"] = auth._workbench_url
         node.workerinput["vip_workbench_auth_error"] = auth.workbench_auth_error or ""
+
+
+def pytest_testnodedown(node) -> None:
+    """Xdist controller hook: record the versions a worker detected at collection.
+
+    Detection runs where collection does, on the workers, but results.json is
+    written from the controller's config, which would otherwise report the
+    version as unknown.
+    """
+    found = getattr(node, "workeroutput", {}).get("vip_detected_versions")
+    if found:
+        apply_versions(node.config.stash[_vip_config_key], found)
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:

@@ -214,6 +214,11 @@ def _detect_gated_versions(config: pytest.Config, items: list[pytest.Item], cfg:
     cookies = session.load_cookies() if session is not None else None
     found = detect_versions(cfg, cookies=cookies, products=needed)
     apply_versions(cfg, found)
+    # Under xdist the controller writes results.json from its own config, so a
+    # worker hands its detected versions back through workeroutput.
+    workeroutput = getattr(config, "workeroutput", None)
+    if workeroutput is not None:
+        workeroutput["vip_detected_versions"] = found
 
 
 def _maybe_skip_for_version(item: pytest.Item, cfg: VIPConfig) -> None:

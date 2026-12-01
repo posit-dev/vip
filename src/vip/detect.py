@@ -26,6 +26,23 @@ from vip.config import VIPConfig
 from vip.errors import VipError
 
 
+def _version_field(payload: Any) -> str | None:
+    """Return the ``version`` string from a server payload, or None when absent.
+
+    Raises ValueError for a payload that is not an object or a version that is
+    not a string, so a malformed response takes the same warn-and-fall-back
+    path as an unreachable server.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError(f"expected a JSON object, got {type(payload).__name__}")
+    version = payload.get("version")
+    if version is None or version == "":
+        return None
+    if not isinstance(version, str):
+        raise ValueError(f"version is {type(version).__name__}, not a string")
+    return version
+
+
 def _connect_version(cfg: VIPConfig, cookies: Any) -> str | None:
     if not cfg.connect.api_key and not (cfg.auth.idp or "").strip():
         # server_settings omits the version for anonymous callers.
@@ -46,7 +63,7 @@ def _connect_version(cfg: VIPConfig, cookies: Any) -> str | None:
         proxy=cfg.proxy,
     )
     try:
-        return client.server_settings().get("version") or None
+        return _version_field(client.server_settings())
     finally:
         client.close()
 
@@ -63,7 +80,7 @@ def _package_manager_version(cfg: VIPConfig) -> str | None:
         proxy=cfg.proxy,
     )
     try:
-        return client.status().get("version") or None
+        return _version_field(client.status())
     finally:
         client.close()
 
