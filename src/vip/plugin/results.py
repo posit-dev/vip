@@ -598,6 +598,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     # just ones that went through `--basic`.
     basic_mode = "not slow" in (session.config.getoption("markexpr", default="") or "")
 
+    selected_capabilities: set[str] = session.config.stash.get(_selected_capabilities_key, set())
     payload = {
         "generated_at": datetime.now(UTC).isoformat(),
         "deployment_name": cfg.deployment_name,
@@ -610,9 +611,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         "products": products,
         "settings": _run_settings(cfg),
         "results": results,
-        "capabilities": evaluate(
-            declared(cfg), results, session.config.stash.get(_selected_capabilities_key, set())
-        ),
+        "capabilities": evaluate(declared(cfg), results, selected_capabilities),
     }
     base = _vip_base(session.config.getoption("--vip-base"))
     if base is not None:
