@@ -114,6 +114,34 @@ def test_null_repo_name_does_not_crash(ecosystem, repo_names, package):
     assert ui_target(client, ecosystem)["repo"] == repo_names[1]
 
 
+@pytest.mark.parametrize(("ecosystem", "repo_names", "package"), ECOSYSTEMS)
+def test_hidden_repo_is_passed_over_for_a_visible_one(ecosystem, repo_names, package):
+    """A hidden repo serves packages over the API, but the web UI answers
+    "Repository Not Found" for it, so the UI scenarios must not target it.
+    """
+    hidden_repo = {**_repo(repo_names[0]), "hidden": True}
+    client = FakePMClient(
+        [hidden_repo, _repo(repo_names[1])],
+        serving={repo_names[0]: {package}, repo_names[1]: {package}},
+    )
+
+    assert ui_target(client, ecosystem)["repo"] == repo_names[1]
+    assert (repo_names[0], package) not in client.probed
+
+
+@pytest.mark.parametrize(("ecosystem", "repo_names", "package"), ECOSYSTEMS)
+def test_only_hidden_repos_is_not_applicable(ecosystem, repo_names, package):
+    hidden_repo = {**_repo(repo_names[0]), "hidden": True}
+    client = FakePMClient([hidden_repo], serving={repo_names[0]: {package}})
+
+    reason = _skip_reason(ui_target, client, ecosystem)
+
+    assert reason == (
+        f"Only hidden {ecosystem} repositories are configured (['{repo_names[0]}']); "
+        "the Package Manager web UI does not show hidden repositories"
+    )
+
+
 # ---------------------------------------------------------------------------
 # The two skip states must be distinguishable
 # ---------------------------------------------------------------------------
