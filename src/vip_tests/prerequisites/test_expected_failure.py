@@ -19,6 +19,8 @@ import os
 import pytest
 from pytest_bdd import given, scenario, then, when
 
+# Bare skip on purpose: attest.not_applicable() cannot pass the allow_module_level
+# flag that a module-level skip requires.
 if not os.getenv("VIP_ENABLE_EXPECTED_FAILURE_DEMO"):
     pytest.skip(
         "Skipping demo expected-failure test; set VIP_ENABLE_EXPECTED_FAILURE_DEMO=1 to enable.",

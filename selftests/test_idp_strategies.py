@@ -1,0 +1,250 @@
+"""Behavioural tests for the Keycloak and Okta strategies in vip.idp.
+
+Playwright pages are MagicMocks that map each selector the strategy queries to
+a dedicated locator mock, the way TestEntraLogin in test_idp.py does.
+"""
+
+from __future__ import annotations
+
+from unittest.mock import MagicMock, patch
+
+import pytest
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+from vip.errors import AuthConfigError
+from vip.idp import (
+    _fill_keycloak_login,
+    _fill_okta_login,
+    _sanitize_url,
+    _select_totp_authenticator,
+)
+
+
+def _loc(*, count=0, visible=False, text=""):
+    loc = MagicMock(name="locator")
+    loc.count.return_value = count
+    loc.first.count.return_value = count
+    loc.is_visible.return_value = visible
+    loc.text_content.return_value = text
+    loc.first.is_visible.return_value = visible
+    loc.first.text_content.return_value = text
+    loc.nth.side_effect = lambda i: loc.first
+    return loc
+
+
+class _Page:
+    """A page whose locators are looked up by selector, defaulting to an absent element."""
+
+    def __init__(self, locators=None, url="https://idp.example.com/login"):
+        self.locators = dict(locators or {})
+        self.mock = MagicMock(name="page")
+        self.mock.url = url
+        self.mock.locator.side_effect = lambda sel: self.locators.setdefault(sel, _loc())
+        self.mock.wait_for_timeout.return_value = None
+
+
+class TestSanitizeUrl:
+    def test_strips_query_and_fragment(self):
+        url = "https://idp.example.com:8443/auth/realms/x?code=SECRET&state=abc#frag"
+        assert _sanitize_url(url) == "https://idp.example.com:8443/auth/realms/x"
+
+    def test_url_without_path(self):
+        assert _sanitize_url("https://idp.example.com?token=s") == "https://idp.example.com"
+
+
+class TestKeycloakLogin:
+    _USER = "input[id='username']"
+    _PASS = "input[id='password']"
+    _SUBMIT = "button[id='kc-login']"
+    _OTP = "input[id='otp']"
+
+    def _page(self, *, mfa: bool):
+        otp = _loc()
+        if not mfa:
+            otp.wait_for.side_effect = PlaywrightTimeout("no otp")
+        return _Page(
+            {
+                self._USER: _loc(),
+                self._PASS: _loc(),
+                self._SUBMIT: _loc(),
+                self._OTP: otp,
+            }
+        )
+
+    def test_fills_credentials_and_submits_without_mfa(self):
+        page = self._page(mfa=False)
+
+        with patch("vip.idp.totp.get_code") as get_code:
+            _fill_keycloak_login(page.mock, "alice", "s3cret")
+
+        page.locators[self._USER].fill.assert_called_once_with("alice")
+        page.locators[self._PASS].fill.assert_called_once_with("s3cret")
+        page.locators[self._SUBMIT].click.assert_called_once_with()
+        page.locators[self._OTP].fill.assert_not_called()
+        get_code.assert_not_called()
+
+    def test_mfa_code_is_filled_and_submitted_a_second_time(self):
+        page = self._page(mfa=True)
+
+        with patch("vip.idp.totp.get_code", return_value="246810"):
+            _fill_keycloak_login(page.mock, "alice", "s3cret")
+
+        page.locators[self._OTP].fill.assert_called_once_with("246810")
+        assert page.locators[self._SUBMIT].click.call_count == 2
+
+
+class TestSelectTotpAuthenticator:
+    _PASSCODE = "input[name='credentials.passcode']"
+    _TOTP_OPTION = "[data-se='authenticator-verify-list'] [data-se='okta_verify-totp']"
+
+    def test_noop_when_passcode_input_already_visible(self):
+        page = _Page({self._PASSCODE: _loc(count=1, visible=True)})
+
+        _select_totp_authenticator(page.mock)
+
+        page.mock.get_by_text.assert_not_called()
+        page.mock.wait_for_load_state.assert_not_called()
+
+    def test_clicks_select_link_of_totp_option_by_data_attribute(self):
+        link = _loc(count=1, visible=True)
+        option = _loc(count=1, visible=True)
+        option.get_by_role.side_effect = lambda role, name: link if role == "link" else _loc()
+        page = _Page({self._TOTP_OPTION: option})
+
+        _select_totp_authenticator(page.mock)
+
+        link.first.click.assert_called_once_with()
+        page.mock.wait_for_load_state.assert_called_once_with("domcontentloaded")
+
+    def test_falls_back_to_select_button_when_option_has_no_link(self):
+        button = _loc(count=1, visible=True)
+        option = _loc(count=1, visible=True)
+        option.get_by_role.side_effect = lambda role, name: button if role == "button" else _loc()
+        page = _Page({self._TOTP_OPTION: option})
+
+        _select_totp_authenticator(page.mock)
+
+        button.first.click.assert_called_once_with()
+
+    def _text_page(self, container_text):
+        select = _loc(count=1, visible=True)
+        container = MagicMock(name="container")
+        container.inner_text.return_value = container_text
+        container.get_by_role.side_effect = lambda role, name: select if role == "link" else _loc()
+        parent = MagicMock(name="parent")
+        parent.count.return_value = 1
+        parent.first = container
+        enter_code = MagicMock(name="enter-a-code")
+        enter_code.is_visible.return_value = True
+        enter_code.locator.return_value = parent
+        page = _Page()
+        page.mock.get_by_text.return_value.all.return_value = [enter_code]
+        return page, select
+
+    def test_clicks_select_inside_container_that_mentions_enter_a_code(self):
+        page, select = self._text_page("Enter a code\nGet a code from the app\nSelect")
+
+        _select_totp_authenticator(page.mock)
+
+        select.first.click.assert_called_once_with()
+
+    def test_does_not_click_a_container_for_a_different_authenticator(self):
+        page, select = self._text_page("Get a push notification\nSelect")
+
+        _select_totp_authenticator(page.mock)
+
+        select.first.click.assert_not_called()
+
+    def test_noop_when_no_selection_page(self):
+        page = _Page()
+        page.mock.get_by_text.return_value.all.return_value = []
+
+        _select_totp_authenticator(page.mock)
+
+        page.mock.wait_for_load_state.assert_not_called()
+
+
+class TestOktaLogin:
+    _IDENT = "input[name='identifier']"
+    _PASSCODE = "input[name='credentials.passcode']"
+    _SUBMIT = "input[type='submit'], button[type='submit']"
+    _HEADING = "h2, [data-se='o-form-head']"
+    _PRODUCT_URL = "https://connect.example.com/__login__/callback"
+    _MFA_URL = "https://idp.example.com/signin/challenge/abc"
+
+    def _page(self, *, url_after_password, extra=None):
+        """A page that navigates to *url_after_password* once the password step is submitted."""
+        passcode = _loc(count=1, visible=False)
+        submit = _loc(count=1, visible=True, text="Next")
+        page = _Page(
+            {
+                self._IDENT: _loc(),
+                self._PASSCODE: passcode,
+                self._SUBMIT: submit,
+                self._HEADING: _loc(),
+                **(extra or {}),
+            }
+        )
+        clicks = []
+
+        def click(*_a, **_k):
+            clicks.append(1)
+
+        def poll(*_a, **_k):
+            # The SPA/redirect lands while the strategy polls after the password click.
+            if len(clicks) >= 2:
+                page.mock.url = url_after_password
+
+        submit.first.click.side_effect = click
+        page.mock.wait_for_timeout.side_effect = poll
+        return page
+
+    def test_fills_identifier_then_password_and_proceeds_when_redirected(self):
+        page = self._page(url_after_password=self._PRODUCT_URL)
+
+        with patch("vip.idp.totp.get_code") as get_code:
+            _fill_okta_login(page.mock, "alice", "s3cret")
+
+        page.locators[self._IDENT].fill.assert_called_once_with("alice")
+        page.locators[self._PASSCODE].fill.assert_called_once_with("s3cret")
+        assert page.locators[self._SUBMIT].first.click.call_count == 2
+        get_code.assert_not_called()
+
+    def test_inline_error_after_password_raises_with_message(self):
+        error = _loc(count=1, visible=True, text="  Authentication failed  ")
+        page = self._page(
+            url_after_password="https://idp.example.com/login",
+            extra={"[data-se='o-form-error-container']": error},
+        )
+
+        with pytest.raises(AuthConfigError, match="Okta login failed: Authentication failed"):
+            _fill_okta_login(page.mock, "alice", "wrong")
+
+    def test_totp_challenge_fills_code_and_submits(self):
+        passcode = _loc(count=1, visible=True)
+        page = self._page(url_after_password=self._MFA_URL, extra={self._PASSCODE: passcode})
+
+        with patch("vip.idp.totp.get_code", return_value="135790"):
+            _fill_okta_login(page.mock, "alice", "s3cret")
+
+        passcode.fill.assert_called_once_with("s3cret")
+        passcode.first.clear.assert_called_once_with()
+        passcode.first.fill.assert_called_once_with("135790")
+        # identifier, password and TOTP submissions
+        assert page.locators[self._SUBMIT].first.click.call_count == 3
+
+    def test_push_fallback_waits_for_enter_and_challenge_to_clear(self, capsys):
+        # MFA URL but no TOTP input ever appears: the strategy asks for a push approval.
+        page = self._page(url_after_password=self._MFA_URL)
+
+        with (
+            patch("builtins.input", return_value="") as fake_input,
+            patch("vip.idp._MFA_DETECT_TIMEOUT", 0),
+        ):
+            _fill_okta_login(page.mock, "alice", "s3cret")
+
+        fake_input.assert_called_once_with()
+        assert "Approve the notification on your device" in capsys.readouterr().err
+        (predicate,) = page.mock.wait_for_url.call_args.args
+        assert predicate("https://idp.example.com/signin/challenge/abc") is False
+        assert predicate(self._PRODUCT_URL) is True

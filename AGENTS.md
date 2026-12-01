@@ -49,7 +49,7 @@ Framework tests that verify VIP's own config loading, plugin behavior, and repor
 uv run pytest selftests/ -v
 ```
 
-Run selftests after any change to `src/vip/`. If you add new config fields, plugin hooks, or reporting features, add corresponding selftests. Plugin integration tests use the `pytester` fixture (subprocess isolation).
+Run selftests after any change to `src/vip/`. Coverage has a floor (`fail_under` in `pyproject.toml`); see [docs/development.md](docs/development.md#coverage). If you add new config fields, plugin hooks, or reporting features, add corresponding selftests. Plugin integration tests use the `pytester` fixture (subprocess isolation).
 
 ### Product tests (`src/vip_tests/`)
 
@@ -216,10 +216,11 @@ Key principles:
 | `src/vip_tests/workbench/naming.py` | Worker-scoped Workbench session names: `current_worker_id`, `vip_session_prefix`, `capacity_session_prefix`, `k8s_session_prefix`, `unique_session_name` — see "Workbench session ownership" below; also `worker_username`, the per-worker account behind `VIP_TEST_USERNAME_PER_WORKER` |
 | `src/vip_tests/workbench/capacity.py` | Resource-profile detection and capping shared by `test_session_capacity.py` and `test_session_capacity_k8s.py` (`ResourceProfileDisabledError`) |
 | `src/vip_tests/workbench/cleanup.py` | Cookie-based Workbench session cleanup, the API-token sweep used when there are no cookies (`--api-auth`), and the autouse cleanup fixtures. `@api_auth` scenarios get the token sweep and never request `page` |
-| `src/vip_tests/workbench/sessions.py` | Session-state waits, failure/timeout messages, and the unproven-skip helpers for Workbench scenarios, plus `join_session` — the one way to click a session's join link (waits for Active, retries the click once with a warning, fails if the browser never enters the session). Don't hand-roll `a[title='join ...']` clicks in step files |
+| `src/vip_tests/workbench/sessions.py` | Session-state waits, failure/timeout messages, and the unproven-skip helpers for Workbench scenarios, plus `wait_for_vscode_load` (a timeout is `not_applicable`; any other Playwright error fails) and `join_session` — the one way to click a session's join link (waits for Active, retries the click once with a warning, fails if the browser never enters the session). Don't hand-roll `a[title='join ...']` clicks in step files |
 | `src/vip_tests/workbench/barrier.py` | Cross-worker barrier: each xdist worker drops a done-marker at session end, and `wait_for_other_workers` holds the sign-out scenario until the others are done |
 | `src/vip_tests/workbench/login.py` | Workbench login: the cross-worker OIDC login lock, silent SSO, and `workbench_login` |
 | `src/vip_tests/workbench/exec.py` | In-session execution primitives for Workbench IDE tests, using marker-bracketed capture to extract console output |
+| `src/vip_tests/workbench/publish.py` | The Workbench-to-Connect deploy command and GUID parsing, split out of the step file so a selftest can import them. The VS Code readback only sees Monaco's rendered viewport, so `deploy_command` logs rsconnect's output to a file and echoes `VIP_GUID=<guid>` first, then only the last 20 lines |
 | `src/vip_tests/workbench/chronicle_probe.py` | Builds the in-session Chronicle raw-chunk probe expression from `chronicle_probe.R`, kept separate so it's unit-testable without a browser |
 | `src/vip_tests/workbench/timeouts.py` | Scaled Playwright timeout constants and session-poll settings (`TIMEOUT_QUICK`, `TIMEOUT_PAGE_LOAD`, `TIMEOUT_DIALOG_PROBE` are defined in `vip.timeouts` and re-exported); imports nothing from the other Workbench modules, so all of them can depend on it |
 | `report/index.qmd` | Quarto summary page |
