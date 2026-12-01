@@ -84,9 +84,9 @@ _ECOSYSTEMS: dict[str, dict] = {
 }
 
 
-def _find_ui_target(pm_client, ecosystem: str) -> tuple[dict[str, str], list[str]]:
-    """Return the first repo of *ecosystem* serving its package, and the
-    candidates considered.
+def _find_ui_target(pm_client, ecosystem: str) -> tuple[dict[str, str], list[str], list[str]]:
+    """Return the first repo of *ecosystem* serving its package, the
+    candidates considered, and the hidden repos passed over.
 
     Matches by repo ``type`` or a name hint (a deployment may name a repo
     ``cran`` without setting a canonical type), then confirms availability over
@@ -104,9 +104,14 @@ def _find_ui_target(pm_client, ecosystem: str) -> tuple[dict[str, str], list[str
     JSON null for either, which ``.get(key, "")`` passes straight through;
     ``.lower()`` on that raises. Repos with no usable name are dropped — there
     is nothing to query.
+
+    Hidden repos are passed over: Package Manager serves them over the API but
+    its web UI answers "Repository Not Found" for them, so they cannot carry a
+    browser scenario.
     """
     eco = _ECOSYSTEMS[ecosystem]
     candidates: list[str] = []
+    hidden: list[str] = []
     target: dict[str, str] = {}
     for repo in pm_client.list_repos():
         name = repo.get("name") or ""
@@ -115,11 +120,14 @@ def _find_ui_target(pm_client, ecosystem: str) -> tuple[dict[str, str], list[str
             continue
         if not (repo_type.lower() == eco["type"] or eco["hint"] in name.lower()):
             continue
+        if repo.get("hidden"):
+            hidden.append(name)
+            continue
         candidates.append(name)
         if eco["available"](pm_client, name, eco["package"]):
             target = {"repo": name, "package": eco["package"], "ecosystem": ecosystem}
             break
-    return target, candidates
+    return target, candidates, hidden
 
 
 # ---------------------------------------------------------------------------
@@ -143,9 +151,14 @@ def ui_target(pm_client, ecosystem: str) -> dict[str, str]:
     if ecosystem not in _ECOSYSTEMS:
         pytest.fail(f"Unknown ecosystem in feature examples: {ecosystem!r}")
     eco = _ECOSYSTEMS[ecosystem]
-    target, candidates = _find_ui_target(pm_client, ecosystem)
+    target, candidates, hidden = _find_ui_target(pm_client, ecosystem)
     if target:
         return target
+    if hidden and not candidates:
+        attest.not_applicable(
+            f"Only hidden {ecosystem} repositories are configured ({hidden}); "
+            "the Package Manager web UI does not show hidden repositories"
+        )
     # Same two states, same wording as test_repos.py::_first_repo_serving —
     # these scenarios describe the same deployment in the same run, so the two
     # modules must not explain one fact two different ways. Keep them in sync.
