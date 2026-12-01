@@ -45,6 +45,8 @@ from vip.report_content import (
     SECONDARY_BADGE_BORDER,
     Badge,
     FeatureStepIndex,
+    capabilities_summary,
+    capability_style,
     category_label,
     description_line,
     display_title,
@@ -421,6 +423,25 @@ def render_summary_table(data: ReportData) -> str:
     return _kv_table(rows)
 
 
+def render_capabilities_table(data: ReportData) -> str:
+    """Each capability vip.toml declares, and whether this run proved it."""
+    if not data.capabilities:
+        return _paragraph("No declared capabilities recorded for this run.", italic=True)
+    rows = []
+    for cap in data.capabilities:
+        style = capability_style(cap.status)
+        rows.append(
+            [
+                _call("vip-chip", _lit(style.label), _lit(style.color), _lit(style.background)),
+                _text(cap.label, size="9pt"),
+                _call("vip-mono", "8.5pt", _lit("#374151"), _lit(cap.id)),
+            ]
+        )
+    return _paragraph(capabilities_summary(data) + ".") + _table(
+        "(auto, 1fr, auto)", ["Status", "Capability", "ID"], rows
+    )
+
+
 def render_provenance_table(data: ReportData) -> str:
     """VIP version, run duration, interpreter/platform, mode, exit status (F9).
 
@@ -538,6 +559,8 @@ def render_document(data: ReportData, hints: dict[str, dict]) -> str:
         render_products_table(data),
         _heading("Summary", 2),
         render_summary_table(data),
+        _heading("Declared Capabilities", 2),
+        render_capabilities_table(data),
         _heading("Provenance", 2),
         render_provenance_table(data),
         _heading("Failures & Skips", 2),

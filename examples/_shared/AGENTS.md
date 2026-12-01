@@ -86,6 +86,14 @@ set there, VIP asks Connect and Package Manager for it (Workbench must be
 declared). When the deployed version can't be determined, the test is skipped
 and flagged N/A-by-version rather than run optimistically.
 
+## Declared capabilities
+
+The report lists each capability `vip.toml` declares and whether a scenario
+proved it. If your scenario proves one of them, tag it with `@proves_<id>`
+(for example `@proves_connect_login`). The ids live in
+`vip.capabilities.CATALOG`; an unknown `@proves_` tag is an unregistered
+marker, so pytest warns about it.
+
 ## Public fixtures (from VIP core)
 
 All fixtures below are defined in `src/vip/fixtures.py`, which VIP registers

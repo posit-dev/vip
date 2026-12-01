@@ -1,0 +1,50 @@
+"""End to end for #626: @proves tags become markers and reach results.json."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+_TOML = '[general]\ndeployment_name = "Selftest"\n[connect]\nurl = "https://example.com"\n'
+
+_OUTLINE = """Feature: Reachability
+  Scenario Outline: <product> answers
+    Given the product <product>
+
+    @proves_connect_reachable
+    Examples:
+      | product |
+      | Connect |
+"""
+
+_STEPS = """
+from pytest_bdd import given, parsers, scenarios
+
+scenarios("reach.feature")
+
+@given(parsers.parse("the product {product}"))
+def product(product):
+    assert product == "Connect"
+"""
+
+
+@pytest.mark.parametrize("workers", [[], ["-n", "2"]], ids=["serial", "xdist"])
+def test_examples_tag_reaches_results_json(selftest_pytester, workers):
+    """Examples-level tags skip pytest-bdd's tag hook, so this is the path that must work."""
+    selftest_pytester.makefile(".toml", vip=_TOML)
+    selftest_pytester.makefile(".feature", reach=_OUTLINE)
+    selftest_pytester.makepyfile(test_reach=_STEPS)
+    report = selftest_pytester.path / "results.json"
+    result = selftest_pytester.runpytest(
+        "--vip-config=vip.toml", f"--vip-report={report}", "--strict-markers", *workers
+    )
+    result.assert_outcomes(passed=1)
+    caps = {
+        c["id"]: c["status"] for c in json.loads(report.read_text(encoding="utf-8"))["capabilities"]
+    }
+    assert caps == {
+        "connect.reachable": "verified",
+        "connect.login": "not_checked",
+        "connect.api_key": "not_checked",
+    }

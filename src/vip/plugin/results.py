@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from vip.capabilities import declared, evaluate
 from vip.output import warn
 
 try:
@@ -608,6 +609,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         "products": products,
         "settings": _run_settings(cfg),
         "results": results,
+        "capabilities": evaluate(declared(cfg), results),
     }
     base = _vip_base(session.config.getoption("--vip-base"))
     if base is not None:

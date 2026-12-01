@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from vip.gherkin import parse_feature_file
 from vip.reporting import ReportData, TestResult, feature_file_for_nodeid
@@ -406,6 +406,31 @@ def provenance_rows(data: ReportData) -> list[tuple[str, str | None]]:
         ("Mode", mode),
         ("Exit status", f"{data.exit_status} ({exit_label})"),
     ]
+
+
+# Capability statuses reuse the outcome palette: verified reads as a pass, unproven
+# as unproven, and not checked as an ordinary skip.
+_CAPABILITY_STYLES: dict[str, OutcomeStyle] = {
+    "verified": replace(_OUTCOME_STYLES["passed"], label="VERIFIED"),
+    "unproven": replace(_OUTCOME_STYLES["unproven"], label="UNPROVEN"),
+    "not_checked": replace(_OUTCOME_STYLES["skipped"], label="NOT CHECKED"),
+}
+
+
+def capability_style(status: str) -> OutcomeStyle:
+    """Styling for a capability status; an unrecognized one degrades to grey."""
+    return _CAPABILITY_STYLES.get(status, _DEFAULT_OUTCOME_STYLE)
+
+
+def capabilities_summary(data: ReportData) -> str:
+    """The one-line roll-up above the capabilities table."""
+    total = len(data.capabilities)
+    verified = sum(1 for c in data.capabilities if c.status == "verified")
+    not_checked = sum(1 for c in data.capabilities if c.status == "not_checked")
+    line = f"{verified} of {total} declared capabilities verified"
+    if not_checked:
+        line += f" ({not_checked} not checked in this run)"
+    return line
 
 
 def summary_status(data: ReportData) -> str:

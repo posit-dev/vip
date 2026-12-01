@@ -29,6 +29,8 @@ from vip.report_content import (
     OUTCOME_ORDER,
     Badge,
     FeatureStepIndex,
+    capabilities_summary,
+    capability_style,
     category_label,
     description_line,
     display_title,
@@ -394,6 +396,27 @@ def render_summary_table(data: ReportData) -> str:
         f"<tr><th>Skipped</th><td>{data.skipped}</td></tr>"
         f'<tr><th>Status</th><td><span class="{status_class}">{status}</span></td></tr>'
         "</tbody></table>"
+    )
+
+
+def render_capabilities_table(data: ReportData) -> str:
+    """Each capability vip.toml declares, and whether this run proved it."""
+    if not data.capabilities:
+        return "<p><em>No declared capabilities recorded for this run.</em></p>"
+    rows = []
+    for cap in data.capabilities:
+        style = capability_style(cap.status)
+        chip = (
+            f'<span class="vip-badge" style="color:{style.color};background:{style.background}">'
+            f"{_esc(style.label)}</span>"
+        )
+        rows.append(
+            f"<tr><td>{chip}</td><td>{_esc(cap.label)}</td><td><code>{_esc(cap.id)}</code></td></tr>"
+        )
+    return (
+        f"<p>{_esc(capabilities_summary(data))}.</p>"
+        "<table><thead><tr><th>Status</th><th>Capability</th><th>ID</th></tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody></table>"
     )
 
 

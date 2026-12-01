@@ -40,6 +40,13 @@ display(HTML(report_html.render_products_table(data)))
 display(HTML(report_html.render_summary_table(data)))
 ```
 
+## Declared Capabilities
+
+```{python}
+#| echo: false
+display(HTML(report_html.render_capabilities_table(data)))
+```
+
 ## Provenance
 
 ```{python}

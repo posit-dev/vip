@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from vip.capabilities import CATALOG, marker_name
 from vip.config import load_config
 from vip.detect import apply_versions
 from vip.fixtures import register as _register_fixtures
@@ -69,6 +70,8 @@ def pytest_configure(config: pytest.Config) -> None:
         config.addinivalue_line("filterwarnings", line)
 
     # Register markers
+    for cap in CATALOG.values():
+        config.addinivalue_line("markers", f"{marker_name(cap.id)}: proves {cap.label}")
     config.addinivalue_line("markers", "connect: tests for Posit Connect")
     config.addinivalue_line("markers", "workbench: tests for Posit Workbench")
     config.addinivalue_line("markers", "package_manager: tests for Posit Package Manager")
