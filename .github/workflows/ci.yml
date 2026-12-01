@@ -186,7 +186,13 @@ jobs:
         run: uv run python -c "import vip; print(vip.__version__)"
 
       - name: Run selftests
-        run: uv run pytest selftests/ -v --junitxml=selftest-results.xml --cov=src/vip --cov-report=term-missing
+        # coverage run (not pytest --cov) so modules the vip pytest plugin imports at
+        # startup are measured; report enforces fail_under from pyproject.toml.
+        run: |
+          uv run coverage erase
+          uv run coverage run -m pytest selftests/ -v --junitxml=selftest-results.xml
+          uv run coverage combine
+          uv run coverage report
 
       - name: Collect VIP tests (dry run)
         run: uv run pytest src/vip_tests/ --collect-only --quiet

@@ -84,6 +84,12 @@ just typecheck
 uv run --all-extras mypy src/vip src/vip_tests selftests
 ```
 
+## Coverage
+
+Selftest coverage is measured with `just coverage` (`coverage erase`, `coverage run -m pytest selftests/`, `coverage combine`, `coverage report`), and CI's selftest step runs the same commands. `coverage` ships with `pytest-cov` in the dev extra. `[tool.coverage.report] fail_under` in `pyproject.toml` is the floor: `coverage report` exits non-zero below it, so the number can only go up. Raise it when you add tests that move the total up. `src/vip/load_users.py` is omitted via `[tool.coverage.report] omit` (opt-in, locust-backed load generation).
+
+Use `coverage run -m pytest` rather than `pytest --cov`: the vip pytest plugin imports `config.py`, `idp.py` and others at startup, before pytest-cov begins measuring, so under `--cov` their `class`/`def`/import lines always show as missed. The xdist workers are subprocesses, so `[tool.coverage.run]` sets `patch = ["subprocess"]` and `parallel = true`, which is why `coverage combine` runs before the report.
+
 ## The lockfile
 
 `uv.lock` is committed and must stay reproducible across machines. The uv

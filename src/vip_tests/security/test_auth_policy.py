@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import httpx
-import pytest
 from pytest_bdd import given, scenario, then, when
 
+from vip import attest
 from vip.http_semantics import assert_unauthenticated_rejected
 
 
@@ -22,7 +22,7 @@ def test_unauthed_denied():
 @given("the expected auth provider is specified in vip.toml")
 def auth_provider_specified(vip_config):
     if not vip_config.auth.provider:
-        pytest.skip("No auth provider specified in vip.toml")
+        attest.not_applicable("No auth provider specified in vip.toml")
 
 
 @when("I check the auth configuration", target_fixture="auth_info")

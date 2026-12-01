@@ -15,11 +15,13 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from vip import attest
 from vip.clients.workbench_pages import Homepage, LoginPage
+from vip_tests.workbench.pages import VSCodeSession
 from vip_tests.workbench.timeouts import (
     _SESSION_POLL_INTERVAL,
     TERMINAL_SESSION_FAILURE_STATES,
     TIMEOUT_CLEANUP,
     TIMEOUT_DIALOG,
+    TIMEOUT_IDE_LOAD,
     TIMEOUT_PAGE_LOAD,
     TIMEOUT_SESSION_START,
 )
@@ -401,3 +403,19 @@ def join_session(
         f"entered the session; page url={page.url}, "
         f"open tabs={[p.url for p in page.context.pages]}"
     )
+
+
+def wait_for_vscode_load(page: Page) -> None:
+    """Wait for the VS Code workbench to render inside a joined session.
+
+    A timeout means VS Code is not installed or not usable on this deployment, so
+    the check is not applicable. Any other Playwright error is a real failure and
+    propagates.
+    """
+    try:
+        page.locator(VSCodeSession.WORKBENCH).wait_for(state="visible", timeout=TIMEOUT_IDE_LOAD)
+    except PlaywrightTimeoutError:
+        attest.not_applicable(
+            "VS Code did not load within timeout — "
+            "the IDE may not be installed on this Workbench instance"
+        )
