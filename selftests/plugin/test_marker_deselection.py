@@ -652,6 +652,39 @@ class TestPluginIntegration:
         )
         assert result.ret == 0
 
+    def test_deselected_gated_test_does_not_detect(self, selftest_pytester, monkeypatch):
+        """Detection runs on the final selection, so a gated test removed by -k
+        never triggers a request to the server.
+        """
+        from vip.plugin import selection
+
+        def no_network(*_args, **_kwargs):
+            raise AssertionError("a deselected test must not trigger detection")
+
+        monkeypatch.setattr(selection, "detect_versions", no_network)
+        selftest_pytester.makefile(
+            ".toml",
+            vip=(
+                '[general]\ndeployment_name = "Selftest"\n[connect]\nurl = "https://example.com"\n'
+            ),
+        )
+        selftest_pytester.makepyfile(
+            """
+            import pytest
+
+            @pytest.mark.min_version(product="connect", version="2026.06.0")
+            def test_gated():
+                assert True
+
+            def test_ungated():
+                assert True
+            """
+        )
+        result = selftest_pytester.runpytest_inprocess(
+            "--vip-config=vip.toml", "-n0", "-k", "ungated"
+        )
+        result.assert_outcomes(passed=1)
+
     def test_extension_dirs_collected(self, selftest_pytester, tmp_path):
         ext_dir = tmp_path / "ext_tests"
         ext_dir.mkdir()

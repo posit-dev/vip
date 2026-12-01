@@ -107,7 +107,8 @@ def detect_versions(
             continue
         try:
             version = probe()
-        except (VipError, httpx.HTTPError, ValueError) as exc:
+        except (VipError, httpx.HTTPError, ValueError, OSError) as exc:
+            # OSError covers TLS setup, e.g. ssl.SSLError from a malformed CA bundle.
             warnings.warn(
                 f"VIP: could not detect the {product} version ({exc}); "
                 f"set {product}.version in vip.toml to gate version-specific tests.",

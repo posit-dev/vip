@@ -45,7 +45,6 @@ def pytest_collection_modifyitems(
     deselected: list[pytest.Item] = []
     warn_guards = _warns_on_this_process(config)
     warned: set[tuple[str, str]] = set()
-    _detect_gated_versions(config, items, vip_cfg)
     for item in items:
         if warn_guards:
             _warn_untagged_product_guard(item, warned)
@@ -58,7 +57,6 @@ def pytest_collection_modifyitems(
         if api_auth and _requires_auth(item) and not _is_api_auth_only(item):
             deselected.append(item)
             continue
-        _maybe_skip_for_version(item, vip_cfg)
         _assign_xdist_group(item)
         _stash_scenario_metadata(item)
         if item.get_closest_marker("prerequisites"):
@@ -180,6 +178,19 @@ def _requires_auth(item: pytest.Item) -> bool:
 def _is_api_auth_only(item: pytest.Item) -> bool:
     """Return True if *item* is marked as requiring only API-key authentication."""
     return item.get_closest_marker("api_auth") is not None
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """Apply ``min_version`` skips to the final selection.
+
+    This runs after every deselection (product, auth mode, ``-k``, ``-m`` and
+    ``--categories``), so version detection only asks about tests that will
+    actually run.
+    """
+    vip_cfg: VIPConfig = session.config.stash[_vip_config_key]
+    _detect_gated_versions(session.config, session.items, vip_cfg)
+    for item in session.items:
+        _maybe_skip_for_version(item, vip_cfg)
 
 
 def _min_version_product(item: pytest.Item) -> tuple[str | None, str | None]:

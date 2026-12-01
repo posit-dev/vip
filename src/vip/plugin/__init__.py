@@ -43,7 +43,7 @@ from vip.plugin.results import (
     pytest_runtest_makereport,
     pytest_sessionfinish,
 )
-from vip.plugin.selection import pytest_collection_modifyitems
+from vip.plugin.selection import pytest_collection_finish, pytest_collection_modifyitems
 from vip.plugin.terminal import (
     _Heartbeat,
     _outcome_color,
@@ -68,6 +68,7 @@ __all__ = [
     "_shorten_location_line",
     "_vip_config_key",
     "pytest_addoption",
+    "pytest_collection_finish",
     "pytest_collection_modifyitems",
     "pytest_configure",
     "pytest_configure_node",

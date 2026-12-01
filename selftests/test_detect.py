@@ -167,3 +167,16 @@ def test_worker_hands_detected_versions_back(monkeypatch):
     selection._detect_gated_versions(config, [item], cfg)
 
     assert config.workeroutput["vip_detected_versions"] == {"connect": "2026.10.1"}
+
+
+def test_tls_setup_error_warns_instead_of_crashing(monkeypatch):
+    import ssl
+
+    def bad_bundle(cfg):
+        raise ssl.SSLError("malformed CA bundle")
+
+    monkeypatch.setattr(detect, "_connect_version", lambda cfg, cookies: None)
+    monkeypatch.setattr(detect, "_package_manager_version", bad_bundle)
+
+    with pytest.warns(UserWarning, match="could not detect the package_manager version"):
+        assert detect.detect_versions(_cfg()) == {}
