@@ -15,6 +15,7 @@ on:
       - '.github/actions/rename-smoke-job/**'
       - '.github/actions/check-smoke-status/**'
       - 'scripts/ci/resolve-connect-version.sh'
+      - 'scripts/ci/expect_red.py'
   pull_request:
   # Scheduled/manual runs fan the suite out across the Connect support window
   # (see the set-matrix job). PR/push runs stay single-version.
@@ -79,6 +80,7 @@ jobs:
               - '.github/actions/rename-smoke-job/**'
               - '.github/actions/check-smoke-status/**'
               - 'scripts/ci/resolve-connect-version.sh'
+              - 'scripts/ci/expect_red.py'
 
   # Emit the Connect version list for the product job. PR/push runs the current
   # release only; scheduled/manual runs fan out across the support window
@@ -280,6 +282,22 @@ jobs:
         env:
           SUITE: ${{ inputs.suite || (github.event_name == 'schedule' && 'full' || 'gate') }}
           VIP_CONNECT_API_KEY: ${{ steps.connect.outputs.CONNECT_API_KEY }}
+
+      # A check that passes against a broken deployment proves nothing (#625). Rerun
+      # the API-key and reachability checks against a wrong key and an unreachable
+      # server; expect_red.py fails the job unless both go red. pytest's own exit
+      # code is ignored here because failing is the point.
+      - name: Require the checks to fail against a broken deployment
+        run: |
+          VIP_CONNECT_API_KEY=not-a-real-key uv run pytest src/vip_tests/connect/test_auth.py \
+            -k connect_login_api -n0 --vip-config=vip.toml --junitxml=red-key.xml || true
+          sed -E 's#^url = .*#url = "http://127.0.0.1:9"#' vip.toml > vip-unreachable.toml
+          uv run pytest src/vip_tests/prerequisites/test_components.py \
+            -n0 --vip-config=vip-unreachable.toml --junitxml=red-down.xml || true
+          status=0
+          uv run python scripts/ci/expect_red.py red-key.xml test_connect_login_api || status=1
+          uv run python scripts/ci/expect_red.py red-down.xml "test_product_server_is_reachable[Connect]" || status=1
+          exit "${status}"
 
       # A 200 from Connect only means it accepted the request; check the message
       # actually reached the SMTP server.
