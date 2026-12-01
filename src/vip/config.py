@@ -119,6 +119,11 @@ class ProductConfig:
     # today, so the tradeoff is currently inert -- but it is intentional
     # should that change, not an oversight.
     url_scheme_inferred: bool = field(default=False, repr=False, compare=False)
+    # The version the running server reported, filled in by ``vip.detect`` at
+    # session start when ``version`` was not declared. Kept apart from
+    # ``version`` so the version-match checks still compare against what the
+    # operator declared, never against the server's own answer.
+    detected_version: str | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         self.url, self.url_scheme_inferred = _normalize_url(self.url)
@@ -127,6 +132,11 @@ class ProductConfig:
     def is_configured(self) -> bool:
         """Return True if this product is enabled and has a URL to reach it."""
         return self.enabled and bool(self.url)
+
+    @property
+    def effective_version(self) -> str | None:
+        """The declared version, or the detected one when none was declared."""
+        return self.version or self.detected_version
 
 
 @dataclass
@@ -145,7 +155,8 @@ class ConnectConfig(ProductConfig):
         api_key_repr = "'***'" if self.api_key else "''"
         return (
             f"ConnectConfig(enabled={self.enabled!r}, url={self.url!r}, "
-            f"version={self.version!r}, api_key={api_key_repr}, "
+            f"version={self.version!r}, detected_version={self.detected_version!r}, "
+            f"api_key={api_key_repr}, "
             f"deploy_timeout={self.deploy_timeout!r})"
         )
 
@@ -332,7 +343,8 @@ class WorkbenchConfig(ProductConfig):
         api_key_repr = "'***'" if self.api_key else "''"
         return (
             f"WorkbenchConfig(enabled={self.enabled!r}, url={self.url!r}, "
-            f"version={self.version!r}, api_key={api_key_repr}, "
+            f"version={self.version!r}, detected_version={self.detected_version!r}, "
+            f"api_key={api_key_repr}, "
             f"session_profiles={self.session_profiles!r}, "
             f"session_count={self.session_count!r}, job_timeout={self.job_timeout!r}, "
             f"test_packages={self.test_packages!r}, "
@@ -393,7 +405,8 @@ class PackageManagerConfig(ProductConfig):
         token_repr = "'***'" if self.token else "''"
         return (
             f"PackageManagerConfig(enabled={self.enabled!r}, url={self.url!r}, "
-            f"version={self.version!r}, token={token_repr})"
+            f"version={self.version!r}, detected_version={self.detected_version!r}, "
+            f"token={token_repr})"
         )
 
     @classmethod

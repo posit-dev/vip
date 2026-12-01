@@ -26,6 +26,7 @@ extension_dirs = []
 enabled = true
 url = "https://connect.example.com"
 # Product version - used by @min_version markers to skip version-specific tests.
+# Optional: when unset, VIP reads the version from the server (needs the API key).
 # version = "2024.09.0"
 
 # API key for a Connect admin user.
@@ -139,6 +140,7 @@ url = "https://workbench.example.com"
 [package_manager]
 enabled = true
 url = "https://packagemanager.example.com"
+# Optional: when unset, VIP reads the version from the server's status endpoint.
 # version = "2024.09.0"
 
 # Token for a Package Manager user.
