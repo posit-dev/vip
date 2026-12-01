@@ -214,6 +214,20 @@ markers = [
     "positron: Workbench Positron IDE scenario",
 ]
 
+[tool.coverage.run]
+source = ["src/vip"]
+# Driven by `coverage run -m pytest` (not pytest-cov) so modules the vip pytest plugin imports
+# at startup are measured too; the xdist workers are subprocesses, hence patch + parallel.
+parallel = true
+patch = ["subprocess"]
+
+[tool.coverage.report]
+# load_users.py is opt-in, locust-backed load generation reached through load_engine.py; a
+# selftest would be mostly mocks, so it is excluded rather than left at 0%.
+omit = ["src/vip/load_users.py"]
+fail_under = 89
+show_missing = true
+
 [tool.mypy]
 python_version = "3.11"
 warn_unused_configs = true
