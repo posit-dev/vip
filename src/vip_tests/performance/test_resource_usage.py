@@ -10,6 +10,7 @@ import httpx
 import pytest
 from pytest_bdd import given, scenario, then, when
 
+from vip import attest
 from vip.client_auth import build_client_auth
 from vip.output import info
 
@@ -34,7 +35,7 @@ def product_configured(vip_config):
         or vip_config.package_manager.is_configured
     )
     if not any_configured:
-        pytest.skip("No products configured")
+        attest.not_applicable("No products configured")
 
 
 @when("I generate moderate API traffic for 10 seconds", target_fixture="load_test_results")
@@ -54,7 +55,7 @@ def generate_traffic_and_measure_response_times(vip_config, vip_verbose):
         targets.append((f"{vip_config.package_manager.url}/__api__/status", auth))
 
     if not targets:
-        pytest.skip("No product URLs available for load testing")
+        attest.not_applicable("No product URLs available for load testing")
 
     stop_at = time.monotonic() + 10
     results = []
@@ -146,7 +147,7 @@ def check_prometheus_endpoints(vip_config):
         )
 
     if not products_to_check:
-        pytest.skip("No products configured for Prometheus check")
+        attest.not_applicable("No products configured for Prometheus check")
 
     failures = []
     for product_name, product_key, base_url in products_to_check:

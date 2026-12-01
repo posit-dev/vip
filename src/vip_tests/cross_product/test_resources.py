@@ -16,8 +16,9 @@ without additional infrastructure.
 from __future__ import annotations
 
 import httpx
-import pytest
 from pytest_bdd import given, scenario, then, when
+
+from vip import attest
 
 
 @scenario("test_resources.feature", "All configured products respond to health checks")
@@ -33,7 +34,7 @@ def product_configured(vip_config):
         or vip_config.package_manager.is_configured
     )
     if not any_configured:
-        pytest.skip("No products configured")
+        attest.not_applicable("No products configured")
 
 
 @when("I check the health of each configured product", target_fixture="health_results")
