@@ -76,6 +76,7 @@ from vip_tests.workbench.sessions import (
     raise_if_session_failed,
     wait_for_session_active,
     wait_for_session_suspended,
+    wait_for_vscode_load,
 )
 from vip_tests.workbench.timeouts import (
     TERMINAL_SESSION_FAILURE_STATES,
@@ -135,6 +136,7 @@ __all__ = [
     "vip_session_prefix",
     "wait_for_session_active",
     "wait_for_session_suspended",
+    "wait_for_vscode_load",
     "workbench_login",
 ]
 
