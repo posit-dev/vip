@@ -24,6 +24,7 @@ from vip.stash import (
     _auth_session_key,
     _ext_dirs_key,
     _results_key,
+    _selected_capabilities_key,
     _session_start_key,
     _vip_config_key,
 )
@@ -202,9 +203,13 @@ def pytest_testnodedown(node) -> None:
     written from the controller's config, which would otherwise report the
     version as unknown.
     """
-    found = getattr(node, "workeroutput", {}).get("vip_detected_versions")
+    workeroutput = getattr(node, "workeroutput", {})
+    found = workeroutput.get("vip_detected_versions")
     if found:
         apply_versions(node.config.stash[_vip_config_key], found)
+    selected = workeroutput.get("vip_selected_capabilities")
+    if selected:
+        node.config.stash.setdefault(_selected_capabilities_key, set()).update(selected)
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:

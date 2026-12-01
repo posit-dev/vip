@@ -35,6 +35,7 @@ from vip.stash import (
     _auth_session_key,
     _results_key,
     _scenario_stash_key,
+    _selected_capabilities_key,
     _session_start_key,
     _version_na_key,
     _vip_config_key,
@@ -609,7 +610,9 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         "products": products,
         "settings": _run_settings(cfg),
         "results": results,
-        "capabilities": evaluate(declared(cfg), results),
+        "capabilities": evaluate(
+            declared(cfg), results, session.config.stash.get(_selected_capabilities_key, set())
+        ),
     }
     base = _vip_base(session.config.getoption("--vip-base"))
     if base is not None:

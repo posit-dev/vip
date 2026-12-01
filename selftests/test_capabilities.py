@@ -63,6 +63,10 @@ class TestEvaluate:
     def test_no_selected_check_is_not_checked(self):
         assert self._status([_result("a", "passed", "connect.api_key")]) == "not_checked"
 
+    def test_selected_but_never_run_is_unproven(self):
+        (row,) = evaluate([CATALOG["connect.login"]], [], selected={"connect.login"})
+        assert row["status"] == "unproven"
+
     def test_lists_the_checks_that_ran(self):
         (row,) = evaluate([CATALOG["connect.login"]], [_result("x::t", "passed", "connect.login")])
         assert row["checks"] == ["x::t"]

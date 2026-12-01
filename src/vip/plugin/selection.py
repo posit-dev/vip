@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from vip.capabilities import capability_for_marker
 from vip.config import VIPConfig
 from vip.detect import apply_versions, detect_versions
 from vip.plugin.results import (
@@ -17,7 +18,12 @@ from vip.plugin.results import (
     _scenario_given_steps,
     _stash_scenario_metadata,
 )
-from vip.stash import _auth_session_key, _version_na_key, _vip_config_key
+from vip.stash import (
+    _auth_session_key,
+    _selected_capabilities_key,
+    _version_na_key,
+    _vip_config_key,
+)
 from vip.version import ProductVersion
 
 
@@ -188,9 +194,24 @@ def pytest_collection_finish(session: pytest.Session) -> None:
     actually run.
     """
     vip_cfg: VIPConfig = session.config.stash[_vip_config_key]
+    _record_selected_capabilities(session.config, session.items)
     _detect_gated_versions(session.config, session.items, vip_cfg)
     for item in session.items:
         _maybe_skip_for_version(item, vip_cfg)
+
+
+def _record_selected_capabilities(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Stash the capability ids the final selection has a tagged scenario for."""
+    selected = {
+        cap_id
+        for item in items
+        for marker in item.iter_markers()
+        if (cap_id := capability_for_marker(marker.name)) is not None
+    }
+    config.stash[_selected_capabilities_key] = selected
+    workeroutput = getattr(config, "workeroutput", None)
+    if workeroutput is not None:
+        workeroutput["vip_selected_capabilities"] = sorted(selected)
 
 
 def _min_version_product(item: pytest.Item) -> tuple[str | None, str | None]:

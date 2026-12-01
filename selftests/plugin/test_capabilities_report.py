@@ -77,3 +77,31 @@ def test_failed_setup_is_unproven_not_unchecked(selftest_pytester, workers):
     caps = {c["id"]: c["status"] for c in data["capabilities"]}
     assert caps["connect.login"] == "unproven"
     assert [r["outcome"] for r in data["results"]] == ["failed"]
+
+
+_FAIL_FAST = """
+import pytest
+
+def test_first():
+    assert False
+
+@pytest.mark.proves_connect_login
+def test_login():
+    pass
+"""
+
+
+# One xdist worker keeps the order fixed while still sending the selection back
+# through workeroutput; with two, the tagged check can run before -x stops the run.
+@pytest.mark.parametrize("workers", [["-n0"], ["-n", "1"]], ids=["serial", "xdist"])
+def test_selected_check_cut_off_by_fail_fast_is_unproven(selftest_pytester, workers):
+    """-x stops the run before the tagged check starts; it was selected, so not 'not checked'."""
+    selftest_pytester.makefile(".toml", vip=_TOML)
+    selftest_pytester.makepyfile(test_ff=_FAIL_FAST)
+    report = selftest_pytester.path / "results.json"
+    selftest_pytester.runpytest("--vip-config=vip.toml", f"--vip-report={report}", "-x", *workers)
+    caps = {
+        c["id"]: c["status"] for c in json.loads(report.read_text(encoding="utf-8"))["capabilities"]
+    }
+    assert caps["connect.login"] == "unproven"
+    assert caps["connect.api_key"] == "not_checked"

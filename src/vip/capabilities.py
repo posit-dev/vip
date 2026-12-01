@@ -81,13 +81,19 @@ def declared(cfg: VIPConfig) -> list[Capability]:
     return [CATALOG[cap_id] for cap_id in ids]
 
 
-def evaluate(capabilities: Iterable[Capability], results: Iterable[dict[str, Any]]) -> list[dict]:
+def evaluate(
+    capabilities: Iterable[Capability],
+    results: Iterable[dict[str, Any]],
+    selected: Iterable[str] = (),
+) -> list[dict]:
     """Give each capability a status from the run's *results*.
 
     Verified when a scenario tagged with it passed; unproven when the run selected
-    one but none passed (failed, or skipped for any reason); not checked when the
-    run selected none, as with ``--categories`` or ``-k``.
+    one but none passed (failed, skipped, or never reached because the run stopped
+    early); not checked when the run selected none, as with ``--categories`` or ``-k``.
+    *selected* holds the capability ids the final selection had a tagged scenario for.
     """
+    selected_ids = set(selected)
     checks: dict[str, list[dict[str, Any]]] = {}
     for result in results:
         for marker in result.get("markers", []):
@@ -99,7 +105,7 @@ def evaluate(capabilities: Iterable[Capability], results: Iterable[dict[str, Any
         ran = checks.get(cap.id, [])
         if any(r.get("outcome") == "passed" for r in ran):
             status = VERIFIED
-        elif ran:
+        elif ran or cap.id in selected_ids:
             status = UNPROVEN
         else:
             status = NOT_CHECKED
