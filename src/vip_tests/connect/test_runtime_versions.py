@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
 from pytest_bdd import given, scenario, then, when
+
+from vip import attest
 
 
 @scenario("test_runtime_versions.feature", "Expected R versions are available on Connect")
@@ -24,13 +25,13 @@ def test_quarto_versions():
 @given("expected R versions are specified in vip.toml")
 def r_versions_specified(expected_r_versions):
     if not expected_r_versions:
-        pytest.skip("No expected R versions specified in vip.toml [runtimes]")
+        attest.not_applicable("No expected R versions specified in vip.toml [runtimes]")
 
 
 @given("expected Python versions are specified in vip.toml")
 def python_versions_specified(expected_python_versions):
     if not expected_python_versions:
-        pytest.skip("No expected Python versions specified in vip.toml [runtimes]")
+        attest.not_applicable("No expected Python versions specified in vip.toml [runtimes]")
 
 
 @when("I query Connect for available R versions", target_fixture="available_r")

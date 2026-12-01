@@ -24,8 +24,13 @@ _SRC = Path(__file__).resolve().parent.parent / "src" / "vip_tests"
 TRIAGED_FILES = [
     "config_hygiene/conftest.py",
     "config_hygiene/test_secrets.py",
+    "connect/test_chronicle.py",
     "connect/test_content_deploy.py",
+    "connect/test_data_sources.py",
     "connect/test_email.py",
+    "connect/test_packages.py",
+    "connect/test_runtime_versions.py",
+    "connect/test_users.py",
     "cross_product/test_resources.py",
     "cross_product/test_ssl.py",
     "package_manager/test_authenticated_repos.py",
