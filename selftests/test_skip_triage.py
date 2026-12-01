@@ -24,6 +24,7 @@ _SRC = Path(__file__).resolve().parent.parent / "src" / "vip_tests"
 TRIAGED_FILES = [
     "config_hygiene/conftest.py",
     "config_hygiene/test_secrets.py",
+    "connect/test_auth.py",
     "connect/test_chronicle.py",
     "connect/test_content_deploy.py",
     "connect/test_data_sources.py",
@@ -49,11 +50,13 @@ TRIAGED_FILES = [
     "security/test_https.py",
     "workbench/conftest.py",
     "workbench/login.py",
+    "workbench/sessions.py",
     "workbench/test_chronicle.py",
     "workbench/test_data_sources.py",
     "workbench/test_git_ops.py",
     "workbench/test_ide_extensions.py",
     "workbench/test_ide_launch.py",
+    "workbench/test_auth.py",
     "workbench/test_ide_launch_api.py",
     "workbench/test_jobs.py",
     "workbench/test_packages.py",
@@ -150,6 +153,33 @@ class TestAttestImportDetection:
 
     def test_rejects_a_mention_in_a_docstring(self):
         assert not imports_attest('"""Uses attest for skips."""\nimport pytest\n')
+
+
+# A module-level skip needs pytest.skip(allow_module_level=True), which the attest
+# helpers do not take, so these files keep exactly that one bare call.
+MODULE_LEVEL_SKIP_FILES = {"prerequisites/test_expected_failure.py"}
+
+
+def test_no_bare_skip_anywhere_in_the_product_tests():
+    """Every skip under src/vip_tests is classified, not just the listed files.
+
+    A new file is covered from its first line, so the triage cannot drift back
+    one unlisted file at a time.
+    """
+    offenders = []
+    for path in sorted(_SRC.rglob("*.py")):
+        relpath = path.relative_to(_SRC).as_posix()
+        lines = find_bare_skips(path.read_text(encoding="utf-8"))
+        if relpath in MODULE_LEVEL_SKIP_FILES:
+            text = path.read_text(encoding="utf-8")
+            assert len(lines) == 1, f"{relpath} may keep only its single module-level skip"
+            assert "allow_module_level=True" in text, f"{relpath}'s bare skip must be module-level"
+            continue
+        offenders += [f"{relpath}:{n}" for n in lines]
+    assert not offenders, (
+        "bare pytest.skip() in the product tests -- use attest.unproven() or "
+        "attest.not_applicable():\n  " + "\n  ".join(offenders)
+    )
 
 
 def test_triage_list_has_no_duplicates():

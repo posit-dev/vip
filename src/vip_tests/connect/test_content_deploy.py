@@ -186,7 +186,7 @@ def _get_bundle(name: str, connect_client) -> dict[str, str]:
     if name == "vip-plumber-test":
         r_versions = connect_client.r_versions()
         if not r_versions:
-            attest.not_applicable("No R versions available on Connect — cannot deploy Plumber")
+            attest.unproven("No R versions available on Connect — cannot deploy Plumber")
         manifest = json.loads(
             (pathlib.Path(__file__).parent / "plumber_manifest.json").read_text(encoding="utf-8")
         )
@@ -224,7 +224,7 @@ def _get_bundle(name: str, connect_client) -> dict[str, str]:
     if name == "vip-shiny-test":
         r_versions = connect_client.r_versions()
         if not r_versions:
-            attest.not_applicable("No R versions available on Connect — cannot deploy Shiny")
+            attest.unproven("No R versions available on Connect — cannot deploy Shiny")
         return build_shiny_bundle_files(r_versions)
 
     if name == "vip-dash-test":
@@ -255,7 +255,7 @@ def _get_bundle(name: str, connect_client) -> dict[str, str]:
     if name == "vip-rmarkdown-test":
         r_versions = connect_client.r_versions()
         if not r_versions:
-            attest.not_applicable("No R versions available on Connect — cannot deploy R Markdown")
+            attest.unproven("No R versions available on Connect — cannot deploy R Markdown")
         # Use the pre-built manifest with the full transitive dependency closure
         # (rmarkdown → knitr → evaluate/highr/xfun/yaml, bslib, stringr, etc.).
         # An incomplete ``packages`` block causes packrat-restore to fail with

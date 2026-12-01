@@ -431,7 +431,7 @@ def shiny_bundle_spec(connect_client) -> dict[str, str]:
         attest.not_applicable("Connect is not configured — cannot build the shared Shiny bundle")
     r_versions = connect_client.r_versions()
     if not r_versions:
-        attest.not_applicable("No R versions available on Connect — cannot build the Shiny bundle")
+        attest.unproven("No R versions available on Connect — cannot build the Shiny bundle")
     return {
         "app_r": _SHINY_APP_R,
         "manifest_url": manifest_raw_url(f"v{__version__}"),
