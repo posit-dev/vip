@@ -12,6 +12,7 @@ import pytest
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
+from vip.attest import UNPROVEN_SENTINEL
 from vip_tests.workbench.conftest import wait_for_vscode_load
 
 
@@ -27,8 +28,15 @@ def test_load_returns_when_vscode_becomes_visible():
 
 def test_timeout_is_recorded_as_not_applicable():
     page = _page_whose_wait_raises(PlaywrightTimeoutError("Timeout 60000ms exceeded."))
-    with pytest.raises(pytest.skip.Exception, match="VS Code did not load within timeout"):
+    with pytest.raises(pytest.skip.Exception) as excinfo:
         wait_for_vscode_load(page)
+    # attest.unproven also raises pytest.skip.Exception; only the absent sentinel
+    # proves the timeout is classified not_applicable and keeps the run green.
+    assert UNPROVEN_SENTINEL not in excinfo.value.msg
+    assert excinfo.value.msg == (
+        "VS Code did not load within timeout — "
+        "the IDE may not be installed on this Workbench instance"
+    )
 
 
 def test_non_timeout_playwright_error_propagates():
