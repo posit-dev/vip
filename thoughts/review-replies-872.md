@@ -1,0 +1,2 @@
+- r4787044711: Fixed in 8cd13f82. Only an invalid-credentials error now counts as a rejection. Any other error, or an empty one, is unproven. Added selftests for both cases.
+- r4787044826: Fixed in 8cd13f82. LDAP now runs the wrong-password check and starts signed out. The login scenario keeps the stored session under LDAP, as before, because its flow still treats LDAP as non-password.

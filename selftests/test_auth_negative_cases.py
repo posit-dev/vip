@@ -153,9 +153,10 @@ def test_password_login_with_rejected_credentials_fails():
 class _WrongPasswordPage:
     """A Workbench sign-in page answering each submit with the next scripted outcome.
 
-    Each outcome is "homepage" (signed in), "no-form" (no username field), or the
-    text the error panel shows. Locators read the page state when queried, as
-    Playwright's do, so a locator taken before the submit sees its result.
+    Each outcome is "homepage" (signed in), "no-form" (no username field),
+    "no-response" (nothing appears after submit), or the text the error panel
+    shows. Locators read the page state when queried, as Playwright's do, so a
+    locator taken before the submit sees its result.
     """
 
     url = "https://wb.example.com/auth-sign-in"
@@ -185,7 +186,7 @@ class _WrongPasswordPage:
         if selector == Homepage.POSIT_LOGO:
             return _LazyLoc(lambda: self._shown == "homepage")
         if selector == LoginPage.ERROR_PANEL:
-            return _LazyLoc(lambda: self._shown not in (None, "homepage"))
+            return _LazyLoc(lambda: self._shown not in (None, "homepage", "no-response"))
         if selector == LoginPage.ERROR_TEXT:
             return _ErrorText(lambda: self._shown or "")
         if selector == LoginPage.USERNAME:
@@ -247,6 +248,12 @@ class TestWrongPasswordRejected:
     def test_any_other_error_is_unproven_not_a_rejection(self, error):
         page = _WrongPasswordPage([error])
         with pytest.raises(Skipped, match="not an invalid-credentials error") as skip:
+            assert_wrong_password_rejected(page, "https://wb.example.com", "u")
+        assert skip.value.msg.startswith(UNPROVEN_SENTINEL)
+
+    def test_no_response_after_submit_is_unproven_not_a_failure(self):
+        page = _WrongPasswordPage(["no-response"])
+        with pytest.raises(Skipped, match="neither an error nor the homepage") as skip:
             assert_wrong_password_rejected(page, "https://wb.example.com", "u")
         assert skip.value.msg.startswith(UNPROVEN_SENTINEL)
 

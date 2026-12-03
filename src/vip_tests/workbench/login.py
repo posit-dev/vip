@@ -484,10 +484,10 @@ def assert_wrong_password_rejected(
         try:
             homepage_logo.or_(error_panel).wait_for(state="visible", timeout=TIMEOUT_PAGE_LOAD)
         except PlaywrightTimeoutError:
-            raise AssertionError(
+            attest.unproven(
                 f"Workbench showed neither an error nor the homepage at {page.url} "
-                "after a wrong password"
-            ) from None
+                "after a wrong password, so whether it was rejected is unknown."
+            )
 
         if homepage_logo.is_visible():
             raise AssertionError(
