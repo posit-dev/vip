@@ -153,13 +153,12 @@ def test_password_login_with_rejected_credentials_fails():
 class _WrongPasswordPage:
     """A Workbench sign-in page answering each submit with the next scripted outcome.
 
-    Each outcome is "homepage" (signed in), "no-form" (no username field),
-    "no-response" (nothing appears after submit), or the text the error panel
-    shows. Locators read the page state when queried, as Playwright's do, so a
-    locator taken before the submit sees its result.
+    Each outcome is "homepage" (signed in), "session" (signed in straight into a
+    running session's IDE), "no-form" (no username field), "no-response" (nothing
+    appears after submit), or the text the error panel shows. Locators read the page
+    state when queried, as Playwright's do, so a locator taken before the submit sees
+    its result.
     """
-
-    url = "https://wb.example.com/auth-sign-in"
 
     def __init__(self, outcomes: list[str]):
         self._outcomes = list(outcomes)
@@ -167,8 +166,14 @@ class _WrongPasswordPage:
         self.submits = 0
         self.filled: list[tuple[str, str]] = []
 
-    def goto(self, *a, **k):
-        self._shown = None
+    @property
+    def url(self) -> str:
+        if self._shown == "session":
+            return "https://wb.example.com/s/abc123/"
+        return "https://wb.example.com/auth-sign-in"
+
+    def goto(self, url, *a, **k):
+        self._shown = "homepage" if self._shown == "session" and url.endswith("/home") else None
 
     def wait_for_load_state(self, *a, **k):
         pass
@@ -180,13 +185,16 @@ class _WrongPasswordPage:
         self.submits += 1
         self._shown = self._outcomes.pop(0)
 
+    def passwords(self) -> list[str]:
+        return [value for selector, value in self.filled if selector == "#password"]
+
     def locator(self, selector):
         from vip.clients.workbench_pages import Homepage, LoginPage
 
         if selector == Homepage.POSIT_LOGO:
             return _LazyLoc(lambda: self._shown == "homepage")
         if selector == LoginPage.ERROR_PANEL:
-            return _LazyLoc(lambda: self._shown not in (None, "homepage", "no-response"))
+            return _LazyLoc(lambda: self._shown not in (None, "homepage", "session", "no-response"))
         if selector == LoginPage.ERROR_TEXT:
             return _ErrorText(lambda: self._shown or "")
         if selector == LoginPage.USERNAME:
@@ -219,55 +227,72 @@ class _ErrorText:
 
 _REJECTED = "Error: Incorrect or invalid username/password"
 _THROTTLED = "Error: Temporary server error, please try again"
+_URL = "https://wb.example.com"
+
+
+def _check(page: _WrongPasswordPage) -> None:
+    assert_wrong_password_rejected(page, _URL, "u", "right", retry_delay=0)
 
 
 class TestWrongPasswordRejected:
-    def test_credentials_error_passes(self):
-        page = _WrongPasswordPage([_REJECTED])
-        assert_wrong_password_rejected(page, "https://wb.example.com", "u")
-        assert page.submits == 1
-        password = dict(page.filled)["#password"]
-        assert password.startswith("vip-wrong-")
+    def test_rejected_then_real_password_signs_in_passes(self):
+        page = _WrongPasswordPage([_REJECTED, "homepage"])
+        _check(page)
+        wrong, right = page.passwords()
+        assert wrong.startswith("vip-wrong-")
+        assert right == "right"
 
     def test_signed_in_with_wrong_password_fails(self):
         page = _WrongPasswordPage(["homepage"])
         with pytest.raises(AssertionError, match="signed 'u' in with a wrong password"):
-            assert_wrong_password_rejected(page, "https://wb.example.com", "u")
+            _check(page)
+        assert page.submits == 1
+
+    def test_signed_into_a_session_with_wrong_password_fails(self):
+        page = _WrongPasswordPage(["session"])
+        with pytest.raises(AssertionError, match="signed 'u' in with a wrong password"):
+            _check(page)
+
+    def test_rejection_of_an_account_that_cannot_sign_in_is_unproven(self):
+        page = _WrongPasswordPage([_REJECTED, _REJECTED])
+        with pytest.raises(Skipped, match="could not sign in with the configured password") as skip:
+            _check(page)
+        assert skip.value.msg.startswith(UNPROVEN_SENTINEL)
 
     def test_throttle_error_is_retried_not_counted_as_a_rejection(self):
-        page = _WrongPasswordPage([_THROTTLED, _REJECTED])
-        assert_wrong_password_rejected(page, "https://wb.example.com", "u", retry_delay=0)
-        assert page.submits == 2
+        page = _WrongPasswordPage([_THROTTLED, _REJECTED, _THROTTLED, "homepage"])
+        _check(page)
+        assert page.submits == 4
 
     def test_throttle_then_signed_in_still_fails(self):
         page = _WrongPasswordPage([_THROTTLED, "homepage"])
         with pytest.raises(AssertionError, match="wrong password"):
-            assert_wrong_password_rejected(page, "https://wb.example.com", "u", retry_delay=0)
+            _check(page)
 
     @pytest.mark.parametrize("error", ["Error: Unable to connect to service", ""])
     def test_any_other_error_is_unproven_not_a_rejection(self, error):
         page = _WrongPasswordPage([error])
         with pytest.raises(Skipped, match="not an invalid-credentials error") as skip:
-            assert_wrong_password_rejected(page, "https://wb.example.com", "u")
+            _check(page)
         assert skip.value.msg.startswith(UNPROVEN_SENTINEL)
 
     def test_no_response_after_submit_is_unproven_not_a_failure(self):
         page = _WrongPasswordPage(["no-response"])
         with pytest.raises(Skipped, match="neither an error nor the homepage") as skip:
-            assert_wrong_password_rejected(page, "https://wb.example.com", "u")
+            _check(page)
         assert skip.value.msg.startswith(UNPROVEN_SENTINEL)
 
     def test_throttled_every_time_is_unproven(self):
         page = _WrongPasswordPage([_THROTTLED] * 3)
         with pytest.raises(Skipped, match="throttle") as skip:
-            assert_wrong_password_rejected(page, "https://wb.example.com", "u", retry_delay=0)
+            _check(page)
         assert skip.value.msg.startswith(UNPROVEN_SENTINEL)
         assert page.submits == 3
 
     def test_no_password_form_is_unproven(self):
         page = _WrongPasswordPage(["no-form"])
         with pytest.raises(Skipped, match="No Workbench password form"):
-            assert_wrong_password_rejected(page, "https://wb.example.com", "u")
+            _check(page)
         assert page.submits == 0
 
 

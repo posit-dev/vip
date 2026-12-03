@@ -151,15 +151,20 @@ def navigate_and_login(
 
 
 @when("a user enters a valid username with an incorrect password on the Workbench login page")
-def enter_wrong_password(page: Page, workbench_url: str, test_username: str, auth_provider: str):
+def enter_wrong_password(
+    page: Page, workbench_url: str, test_username: str, test_password: str, auth_provider: str
+):
     if not native_form_provider(auth_provider):
         attest.not_applicable(
             "A wrong-password sign-in only applies to the password and LDAP providers, "
             f"not {auth_provider!r}."
         )
-    if not test_username:
-        pytest.fail("The wrong-password sign-in test requires VIP_TEST_USERNAME to be set.")
-    assert_wrong_password_rejected(page, workbench_url, test_username)
+    if not test_username or not test_password:
+        pytest.fail(
+            "The wrong-password sign-in test requires VIP_TEST_USERNAME and "
+            "VIP_TEST_PASSWORD to be set."
+        )
+    assert_wrong_password_rejected(page, workbench_url, test_username, test_password)
 
 
 @then("Workbench rejects the sign-in")
