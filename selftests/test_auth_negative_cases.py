@@ -230,7 +230,7 @@ _THROTTLED = "Error: Temporary server error, please try again"
 _URL = "https://wb.example.com"
 
 
-def _check(page: _WrongPasswordPage) -> None:
+def _check(page):
     assert_wrong_password_rejected(page, _URL, "u", "right", retry_delay=0)
 
 
