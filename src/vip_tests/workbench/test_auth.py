@@ -14,6 +14,7 @@ from vip_tests.workbench.conftest import (
     TIMEOUT_DIALOG,
     assert_homepage_loaded,
     assert_signed_out,
+    assert_wrong_password_rejected,
     restore_shared_session,
     workbench_login,
 )
@@ -37,6 +38,14 @@ _SIGNOUT_ORDER = 95
 @pytest.mark.order(_LOGIN_ORDER)
 @scenario("test_auth.feature", "User can log in to Workbench via the web UI")
 def test_workbench_login():
+    pass
+
+
+# Right after the login scenario, so a wrong password is tried before any other
+# scenario has a reason to sign this account in.
+@pytest.mark.order(_LOGIN_ORDER + 1)
+@scenario("test_auth.feature", "Sign-in with a wrong password is rejected")
+def test_workbench_rejects_wrong_password():
     pass
 
 
@@ -70,6 +79,10 @@ def _restore_session_after_signout(page: Page, workbench_url: str):
     restore_shared_session(page, workbench_url)
 
 
+# Scenarios that must start signed out to exercise the password form.
+_LOGIN_FORM_TESTS = ("test_workbench_login", "test_workbench_rejects_wrong_password")
+
+
 @pytest.fixture
 def page(
     request: pytest.FixtureRequest,
@@ -77,9 +90,9 @@ def page(
     browser_context_args: dict,
     auth_provider: str,
 ):
-    """Override the default page fixture for the login-form test only.
+    """Override the default page fixture for the login-form scenarios.
 
-    The login scenario must genuinely exercise the password login form, so
+    The login and wrong-password scenarios must genuinely exercise the password login form, so
     under password auth it needs a *logged-out* context: storage_state
     (injected by --interactive-auth / --headless-auth) is stripped. Under
     SSO/OIDC, storage_state instead carries the pre-loaded IdP session that
@@ -94,8 +107,8 @@ def page(
     _cleanup_sessions fixture in workbench/cleanup.py uses this same page,
     keeping cleanup and execution in the same context.
     """
-    strip_storage_state = (
-        request.node.name.startswith("test_workbench_login") and auth_provider == "password"
+    strip_storage_state = auth_provider == "password" and request.node.name.startswith(
+        _LOGIN_FORM_TESTS
     )
     args = {
         k: v
@@ -139,6 +152,23 @@ def navigate_and_login(
         auth_mode=auth_mode,
         workbench_auth_error=workbench_auth_error,
     )
+
+
+@when("a user enters a valid username with an incorrect password on the Workbench login page")
+def enter_wrong_password(page: Page, workbench_url: str, test_username: str, auth_provider: str):
+    if auth_provider != "password":
+        attest.not_applicable(
+            "A wrong-password sign-in only applies to the password provider, "
+            f"not {auth_provider!r}."
+        )
+    if not test_username:
+        pytest.fail("The wrong-password sign-in test requires VIP_TEST_USERNAME to be set.")
+    assert_wrong_password_rejected(page, workbench_url, test_username)
+
+
+@then("Workbench rejects the sign-in")
+def sign_in_rejected():
+    """The When step fails if the homepage appeared; reaching here means the error panel did."""
 
 
 @then("the Workbench homepage is displayed")

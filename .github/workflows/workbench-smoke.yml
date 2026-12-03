@@ -352,8 +352,10 @@ jobs:
 
       # A check that passes against a broken deployment proves nothing (#625). Rerun
       # the login and reachability checks with a wrong password and an unreachable
-      # server; expect_red.py fails the job unless both go red. Runs on one worker
-      # without per-worker accounts, so it signs in as the configured user.
+      # server, then the wrong-password check with PAM made to accept any password
+      # (pam_rootok in the auth section, #861); expect_red.py fails the job unless
+      # all three go red. Runs on one worker without per-worker accounts, so it signs
+      # in as the configured user. The PAM change comes last and is undone after.
       - name: Require the checks to fail against a broken deployment
         run: |
           VIP_TEST_PASSWORD=not-the-password uv run pytest src/vip_tests/workbench/test_auth.py \
@@ -361,10 +363,19 @@ jobs:
           sed -E 's#^url = .*#url = "http://127.0.0.1:9"#' vip.toml > vip-unreachable.toml
           uv run pytest src/vip_tests/prerequisites/test_components.py \
             -n0 --vip-config=vip-unreachable.toml --junitxml=red-down.xml || true
+          docker exec "${CID}" cp /etc/pam.d/rstudio /tmp/pam-rstudio.orig
+          docker exec "${CID}" sed -i '1i auth sufficient pam_rootok.so' /etc/pam.d/rstudio
+          uv run pytest src/vip_tests/workbench/test_auth.py \
+            -k test_workbench_rejects_wrong_password -n0 --vip-config=vip.toml \
+            --junitxml=red-pam.xml || true
+          docker exec "${CID}" cp /tmp/pam-rstudio.orig /etc/pam.d/rstudio
           status=0
           uv run python scripts/ci/expect_red.py red-password.xml test_workbench_login || status=1
           uv run python scripts/ci/expect_red.py red-down.xml "test_product_server_is_reachable[Workbench]" || status=1
+          uv run python scripts/ci/expect_red.py red-pam.xml test_workbench_rejects_wrong_password || status=1
           exit "${status}"
+        env:
+          CID: ${{ steps.workbench.outputs.CONTAINER_ID }}
 
       # Tolerant, unretried upload -- see connect-smoke.yml's "Upload test
       # results" step for the full rationale, including why no safe retry

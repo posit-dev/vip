@@ -9,6 +9,7 @@ import os
 import re
 import tempfile
 import time
+import uuid
 import warnings
 from pathlib import Path
 from urllib.parse import urlparse
@@ -427,3 +428,74 @@ def workbench_login(
         # Transient error (e.g., rate limit) - retry
 
     raise AssertionError(f"Login failed after {max_retries} attempts")
+
+
+# Workbench answers a sign-in within auth-sign-in-throttle-seconds of the user's
+# previous one with this message, in the same error panel a rejected password
+# uses. It says nothing about the password, so it must not count as a rejection.
+_THROTTLE_ERROR = re.compile(r"temporary server error", re.IGNORECASE)
+
+
+def assert_wrong_password_rejected(
+    page: Page,
+    workbench_url: str,
+    username: str,
+    *,
+    max_retries: int = 3,
+    retry_delay: float = 6.0,
+) -> None:
+    """Submit *username* with a random wrong password and fail if Workbench signs it in.
+
+    A throttle error is retried after
+    *retry_delay* seconds; only another error with the homepage absent counts as
+    a rejection. Each attempt is one failed sign-in for *username*, so with the
+    defaults a run adds at most three to any lockout counter (and usually one).
+    """
+    homepage_logo = page.locator(Homepage.POSIT_LOGO)
+    error_panel = page.locator(LoginPage.ERROR_PANEL)
+    wrong_password = f"vip-wrong-{uuid.uuid4().hex}"
+
+    for attempt in range(max_retries):
+        if attempt > 0:
+            time.sleep(retry_delay)
+        page.goto(workbench_url)
+        page.wait_for_load_state("load")
+        if homepage_logo.is_visible():
+            raise AssertionError(
+                "The browser was already signed in to Workbench before a password was "
+                "entered, so the wrong-password check cannot run"
+            )
+        try:
+            page.locator(LoginPage.USERNAME).wait_for(state="visible", timeout=TIMEOUT_PAGE_LOAD)
+        except PlaywrightTimeoutError:
+            attest.unproven(
+                f"No Workbench password form appeared at {page.url}, so a wrong password "
+                "could not be submitted."
+            )
+
+        page.fill(LoginPage.USERNAME, username)
+        page.fill(LoginPage.PASSWORD, wrong_password)
+        page.click(LoginPage.BUTTON)
+
+        try:
+            homepage_logo.or_(error_panel).wait_for(state="visible", timeout=TIMEOUT_PAGE_LOAD)
+        except PlaywrightTimeoutError:
+            raise AssertionError(
+                f"Workbench showed neither an error nor the homepage at {page.url} "
+                "after a wrong password"
+            ) from None
+
+        if homepage_logo.is_visible():
+            raise AssertionError(
+                f"Workbench signed {username!r} in with a wrong password. Check the auth "
+                "section of the PAM profile (/etc/pam.d/rstudio) for pam_rootok.so or "
+                "another module that succeeds without checking the password."
+            )
+        error_text = (page.locator(LoginPage.ERROR_TEXT).text_content() or "").strip()
+        if not _THROTTLE_ERROR.search(error_text):
+            return
+
+    attest.unproven(
+        f"Workbench answered all {max_retries} wrong-password sign-ins for {username!r} "
+        "with its sign-in throttle error, so the password check never ran."
+    )

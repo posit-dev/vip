@@ -10,9 +10,16 @@ from __future__ import annotations
 
 import httpx
 import pytest
+from _pytest.outcomes import Skipped
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
+from vip.attest import UNPROVEN_SENTINEL
 from vip.http_semantics import assert_authenticated_ok, assert_unauthenticated_rejected
-from vip_tests.workbench.conftest import assert_signed_out, workbench_login
+from vip_tests.workbench.conftest import (
+    assert_signed_out,
+    assert_wrong_password_rejected,
+    workbench_login,
+)
 
 
 def _resp(status: int, location: str | None = None) -> httpx.Response:
@@ -139,3 +146,110 @@ def test_password_login_with_rejected_credentials_fails():
             page, "https://wb.example.com", "user", "wrong", max_retries=1, retry_delay=0
         )
     assert ("#password", "wrong") in page.filled
+
+
+class _WrongPasswordPage:
+    """A Workbench sign-in page answering each submit with the next scripted outcome.
+
+    Each outcome is "homepage" (signed in), "no-form" (no username field), or the
+    text the error panel shows. Locators read the page state when queried, as
+    Playwright's do, so a locator taken before the submit sees its result.
+    """
+
+    url = "https://wb.example.com/auth-sign-in"
+
+    def __init__(self, outcomes: list[str]):
+        self._outcomes = list(outcomes)
+        self._shown: str | None = None
+        self.submits = 0
+        self.filled: list[tuple[str, str]] = []
+
+    def goto(self, *a, **k):
+        self._shown = None
+
+    def wait_for_load_state(self, *a, **k):
+        pass
+
+    def fill(self, selector, value):
+        self.filled.append((selector, value))
+
+    def click(self, selector):
+        self.submits += 1
+        self._shown = self._outcomes.pop(0)
+
+    def locator(self, selector):
+        from vip.clients.workbench_pages import Homepage, LoginPage
+
+        if selector == Homepage.POSIT_LOGO:
+            return _LazyLoc(lambda: self._shown == "homepage")
+        if selector == LoginPage.ERROR_PANEL:
+            return _LazyLoc(lambda: self._shown not in (None, "homepage"))
+        if selector == LoginPage.ERROR_TEXT:
+            return _ErrorText(lambda: self._shown or "")
+        if selector == LoginPage.USERNAME:
+            return _LazyLoc(lambda: not self._outcomes or self._outcomes[0] != "no-form")
+        return _LazyLoc(lambda: True)
+
+
+class _LazyLoc:
+    def __init__(self, visible):
+        self._visible = visible
+
+    def is_visible(self) -> bool:
+        return self._visible()
+
+    def wait_for(self, *, state=None, timeout=None):
+        if not self._visible():
+            raise PlaywrightTimeoutError("not visible")
+
+    def or_(self, other):
+        return _LazyLoc(lambda: self._visible() or other._visible())
+
+
+class _ErrorText:
+    def __init__(self, text):
+        self._text = text
+
+    def text_content(self):
+        return self._text()
+
+
+_REJECTED = "Error: Incorrect or invalid username/password"
+_THROTTLED = "Error: Temporary server error, please try again"
+
+
+class TestWrongPasswordRejected:
+    def test_credentials_error_passes(self):
+        page = _WrongPasswordPage([_REJECTED])
+        assert_wrong_password_rejected(page, "https://wb.example.com", "u")
+        assert page.submits == 1
+        password = dict(page.filled)["#password"]
+        assert password.startswith("vip-wrong-")
+
+    def test_signed_in_with_wrong_password_fails(self):
+        page = _WrongPasswordPage(["homepage"])
+        with pytest.raises(AssertionError, match="signed 'u' in with a wrong password"):
+            assert_wrong_password_rejected(page, "https://wb.example.com", "u")
+
+    def test_throttle_error_is_retried_not_counted_as_a_rejection(self):
+        page = _WrongPasswordPage([_THROTTLED, _REJECTED])
+        assert_wrong_password_rejected(page, "https://wb.example.com", "u", retry_delay=0)
+        assert page.submits == 2
+
+    def test_throttle_then_signed_in_still_fails(self):
+        page = _WrongPasswordPage([_THROTTLED, "homepage"])
+        with pytest.raises(AssertionError, match="wrong password"):
+            assert_wrong_password_rejected(page, "https://wb.example.com", "u", retry_delay=0)
+
+    def test_throttled_every_time_is_unproven(self):
+        page = _WrongPasswordPage([_THROTTLED] * 3)
+        with pytest.raises(Skipped, match="throttle") as skip:
+            assert_wrong_password_rejected(page, "https://wb.example.com", "u", retry_delay=0)
+        assert skip.value.msg.startswith(UNPROVEN_SENTINEL)
+        assert page.submits == 3
+
+    def test_no_password_form_is_unproven(self):
+        page = _WrongPasswordPage(["no-form"])
+        with pytest.raises(Skipped, match="No Workbench password form"):
+            assert_wrong_password_rejected(page, "https://wb.example.com", "u")
+        assert page.submits == 0

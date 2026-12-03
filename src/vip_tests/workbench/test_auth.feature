@@ -11,6 +11,11 @@ Feature: Workbench authentication
     Then the Workbench homepage is displayed
     And the current user element is visible and non-empty in the header
 
+  Scenario: Sign-in with a wrong password is rejected
+    Given Workbench is accessible at the configured URL
+    When a user enters a valid username with an incorrect password on the Workbench login page
+    Then Workbench rejects the sign-in
+
   Scenario: User can sign out of Workbench
     Given Workbench is accessible and I am logged in
     When I sign out of Workbench

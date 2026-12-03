@@ -260,6 +260,20 @@ suggested_steps = [
 ]
 docs_url = "https://docs.posit.co/ide/server-pro/authenticating_users/authenticating_users.html"
 
+["Sign-in with a wrong password is rejected"]
+summary = "Verifies Workbench refuses a valid username with a wrong password"
+likely_causes = [
+    "A PAM module in the auth section of the Workbench PAM profile succeeds without checking the password, such as `auth sufficient pam_rootok.so` in /etc/pam.d/rstudio",
+    "pam_rootok.so belongs in the PAM session profile (/etc/pam.d/su by default), and was copied into the wrong file",
+    "The sign-in page markup changed, so no error message was recognized",
+]
+suggested_steps = [
+    "Look for `pam_rootok` in the auth section of /etc/pam.d/rstudio (or the file named by auth-pam-service in rserver.conf) and remove it",
+    "On the Workbench host, test the profile with a wrong password: `sudo /usr/lib/rstudio-server/bin/pamtester --verbose rstudio <username> authenticate`",
+    "Sign in manually with a wrong password and confirm Workbench shows an error",
+]
+docs_url = "https://docs.posit.co/ide/server-pro/admin/authenticating_users/pam_authentication.html#diagnosing-pam-authentication-problems"
+
 ["User can sign out of Workbench"]
 summary = "Verifies signing out of Workbench returns the browser to the login page"
 likely_causes = [
