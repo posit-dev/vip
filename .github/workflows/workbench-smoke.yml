@@ -363,12 +363,16 @@ jobs:
           sed -E 's#^url = .*#url = "http://127.0.0.1:9"#' vip.toml > vip-unreachable.toml
           uv run pytest src/vip_tests/prerequisites/test_components.py \
             -n0 --vip-config=vip-unreachable.toml --junitxml=red-down.xml || true
-          docker exec "${CID}" cp /etc/pam.d/rstudio /tmp/pam-rstudio.orig
-          docker exec "${CID}" sed -i '1i auth sufficient pam_rootok.so' /etc/pam.d/rstudio
+          # The image ships no /etc/pam.d/rstudio, so Workbench falls back to
+          # /etc/pam.d/other; start the profile from that when it is missing.
+          docker exec "${CID}" sh -c 'f=/etc/pam.d/rstudio
+            if [ -f "$f" ]; then cp "$f" /tmp/pam-rstudio.orig; else cp /etc/pam.d/other "$f"; fi
+            sed -i "1i auth sufficient pam_rootok.so" "$f"'
           uv run pytest src/vip_tests/workbench/test_auth.py \
             -k test_workbench_rejects_wrong_password -n0 --vip-config=vip.toml \
             --junitxml=red-pam.xml || true
-          docker exec "${CID}" cp /tmp/pam-rstudio.orig /etc/pam.d/rstudio
+          docker exec "${CID}" sh -c 'if [ -f /tmp/pam-rstudio.orig ]; then
+            cp /tmp/pam-rstudio.orig /etc/pam.d/rstudio; else rm /etc/pam.d/rstudio; fi'
           status=0
           uv run python scripts/ci/expect_red.py red-password.xml test_workbench_login || status=1
           uv run python scripts/ci/expect_red.py red-down.xml "test_product_server_is_reachable[Workbench]" || status=1

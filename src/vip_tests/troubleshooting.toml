@@ -268,7 +268,7 @@ likely_causes = [
     "The sign-in page markup changed, so no error message was recognized",
 ]
 suggested_steps = [
-    "Look for `pam_rootok` in the auth section of /etc/pam.d/rstudio (or the file named by auth-pam-service in rserver.conf) and remove it",
+    "Look for `pam_rootok` in the auth section of /etc/pam.d/rstudio (or /etc/pam.d/other when that file does not exist) and remove it",
     "On the Workbench host, test the profile with a wrong password: `sudo /usr/lib/rstudio-server/bin/pamtester --verbose rstudio <username> authenticate`",
     "Sign in manually with a wrong password and confirm Workbench shows an error",
 ]
