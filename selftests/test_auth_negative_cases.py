@@ -18,6 +18,8 @@ from vip.http_semantics import assert_authenticated_ok, assert_unauthenticated_r
 from vip_tests.workbench.conftest import (
     assert_signed_out,
     assert_wrong_password_rejected,
+    native_form_provider,
+    starts_signed_out,
     workbench_login,
 )
 
@@ -241,6 +243,13 @@ class TestWrongPasswordRejected:
         with pytest.raises(AssertionError, match="wrong password"):
             assert_wrong_password_rejected(page, "https://wb.example.com", "u", retry_delay=0)
 
+    @pytest.mark.parametrize("error", ["Error: Unable to connect to service", ""])
+    def test_any_other_error_is_unproven_not_a_rejection(self, error):
+        page = _WrongPasswordPage([error])
+        with pytest.raises(Skipped, match="not an invalid-credentials error") as skip:
+            assert_wrong_password_rejected(page, "https://wb.example.com", "u")
+        assert skip.value.msg.startswith(UNPROVEN_SENTINEL)
+
     def test_throttled_every_time_is_unproven(self):
         page = _WrongPasswordPage([_THROTTLED] * 3)
         with pytest.raises(Skipped, match="throttle") as skip:
@@ -253,3 +262,26 @@ class TestWrongPasswordRejected:
         with pytest.raises(Skipped, match="No Workbench password form"):
             assert_wrong_password_rejected(page, "https://wb.example.com", "u")
         assert page.submits == 0
+
+
+@pytest.mark.parametrize(
+    ("test_name", "provider", "expected"),
+    [
+        ("test_workbench_rejects_wrong_password[chromium]", "password", True),
+        ("test_workbench_rejects_wrong_password[chromium]", "ldap", True),
+        ("test_workbench_rejects_wrong_password[chromium]", "oidc", False),
+        ("test_workbench_login[chromium]", "password", True),
+        # Under LDAP the login scenario keeps the pre-loaded session it relies on.
+        ("test_workbench_login[chromium]", "ldap", False),
+        ("test_workbench_signout[chromium]", "password", False),
+    ],
+)
+def test_which_auth_scenarios_start_signed_out(test_name, provider, expected):
+    assert starts_signed_out(test_name, provider) is expected
+
+
+@pytest.mark.parametrize(
+    ("provider", "expected"), [("password", True), ("ldap", True), ("saml", False)]
+)
+def test_ldap_counts_as_a_native_password_form(provider, expected):
+    assert native_form_provider(provider) is expected

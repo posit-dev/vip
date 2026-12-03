@@ -434,6 +434,9 @@ def workbench_login(
 # previous one with this message, in the same error panel a rejected password
 # uses. It says nothing about the password, so it must not count as a rejection.
 _THROTTLE_ERROR = re.compile(r"temporary server error", re.IGNORECASE)
+# The only error that shows the password was checked and refused
+# ("Error: Incorrect or invalid username/password").
+_CREDENTIALS_ERROR = re.compile(r"incorrect or invalid", re.IGNORECASE)
 
 
 def assert_wrong_password_rejected(
@@ -447,8 +450,9 @@ def assert_wrong_password_rejected(
     """Submit *username* with a random wrong password and fail if Workbench signs it in.
 
     A throttle error is retried after
-    *retry_delay* seconds; only another error with the homepage absent counts as
-    a rejection. Each attempt is one failed sign-in for *username*, so with the
+    *retry_delay* seconds. Only the invalid-credentials error counts as a
+    rejection; any other error (or none) is unproven, since it does not show the
+    password was checked. Each attempt is one failed sign-in for *username*, so with the
     defaults a run adds at most three to any lockout counter (and usually one).
     """
     homepage_logo = page.locator(Homepage.POSIT_LOGO)
@@ -492,10 +496,33 @@ def assert_wrong_password_rejected(
                 "another module that succeeds without checking the password."
             )
         error_text = (page.locator(LoginPage.ERROR_TEXT).text_content() or "").strip()
-        if not _THROTTLE_ERROR.search(error_text):
+        if _CREDENTIALS_ERROR.search(error_text):
             return
+        if not _THROTTLE_ERROR.search(error_text):
+            attest.unproven(
+                f"Workbench answered a wrong password for {username!r} with "
+                f"{error_text or 'an empty error'!r}, not an invalid-credentials error, "
+                "so this does not show the password was checked."
+            )
 
     attest.unproven(
         f"Workbench answered all {max_retries} wrong-password sign-ins for {username!r} "
         "with its sign-in throttle error, so the password check never ran."
     )
+
+
+# Providers whose sign-in is Workbench's own username/password form (LDAP runs
+# through PAM too), so a wrong password can be submitted.
+_NATIVE_FORM_PROVIDERS = ("password", "ldap")
+
+
+def native_form_provider(auth_provider: str) -> bool:
+    """Whether *auth_provider* signs in through Workbench's own password form."""
+    return auth_provider in _NATIVE_FORM_PROVIDERS
+
+
+def starts_signed_out(test_name: str, auth_provider: str) -> bool:
+    """Whether the Workbench auth scenario *test_name* must start without stored auth state."""
+    if test_name.startswith("test_workbench_rejects_wrong_password"):
+        return native_form_provider(auth_provider)
+    return test_name.startswith("test_workbench_login") and auth_provider == "password"

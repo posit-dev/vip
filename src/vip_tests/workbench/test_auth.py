@@ -15,7 +15,9 @@ from vip_tests.workbench.conftest import (
     assert_homepage_loaded,
     assert_signed_out,
     assert_wrong_password_rejected,
+    native_form_provider,
     restore_shared_session,
+    starts_signed_out,
     workbench_login,
 )
 
@@ -79,10 +81,6 @@ def _restore_session_after_signout(page: Page, workbench_url: str):
     restore_shared_session(page, workbench_url)
 
 
-# Scenarios that must start signed out to exercise the password form.
-_LOGIN_FORM_TESTS = ("test_workbench_login", "test_workbench_rejects_wrong_password")
-
-
 @pytest.fixture
 def page(
     request: pytest.FixtureRequest,
@@ -107,9 +105,7 @@ def page(
     _cleanup_sessions fixture in workbench/cleanup.py uses this same page,
     keeping cleanup and execution in the same context.
     """
-    strip_storage_state = auth_provider == "password" and request.node.name.startswith(
-        _LOGIN_FORM_TESTS
-    )
+    strip_storage_state = starts_signed_out(request.node.name, auth_provider)
     args = {
         k: v
         for k, v in browser_context_args.items()
@@ -156,9 +152,9 @@ def navigate_and_login(
 
 @when("a user enters a valid username with an incorrect password on the Workbench login page")
 def enter_wrong_password(page: Page, workbench_url: str, test_username: str, auth_provider: str):
-    if auth_provider != "password":
+    if not native_form_provider(auth_provider):
         attest.not_applicable(
-            "A wrong-password sign-in only applies to the password provider, "
+            "A wrong-password sign-in only applies to the password and LDAP providers, "
             f"not {auth_provider!r}."
         )
     if not test_username:
