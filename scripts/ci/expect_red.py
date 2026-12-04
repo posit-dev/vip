@@ -8,8 +8,10 @@ deployment (a wrong credential, an unreachable server) and pass the resulting
 JUnit report here. Each NAME must match at least one test case by name, and every
 match must have failed or errored. A check that passes or skips against a broken
 deployment cannot tell a working one from a broken one (#625). With --message,
-each failure must also contain TEXT, so a check that broke for an unrelated reason
-(a missing credential, a setup error) does not count as noticing the breakage.
+each failure's message attribute (the exception pytest reports) must also contain
+TEXT, so a check that broke for an unrelated reason (a missing credential, a setup
+error) does not count as noticing the breakage. The traceback body is not searched:
+its source excerpt can quote the expected text even when another exception fired.
 """
 
 from __future__ import annotations
@@ -22,7 +24,8 @@ from pathlib import Path
 def outcomes(report: Path, message: str | None = None) -> dict[str, str]:
     """Map each test case in *report*, as ``classname::name``, to passed, skipped or red.
 
-    A failure or error whose text lacks *message* maps to "red for another reason".
+    A failure or error whose message attribute lacks *message* maps to "red for
+    another reason".
     Keyed on the class too, so two cases that share a name cannot overwrite each
     other and hide a pass behind a later failure.
     """
@@ -31,9 +34,7 @@ def outcomes(report: Path, message: str | None = None) -> dict[str, str]:
         tags = {child.tag for child in case}
         if tags & {"failure", "error"}:
             text = " ".join(
-                f"{child.get('message', '')} {child.text or ''}"
-                for child in case
-                if child.tag in ("failure", "error")
+                child.get("message", "") for child in case if child.tag in ("failure", "error")
             )
             outcome = "red" if message is None or message in text else "red for another reason"
         elif "skipped" in tags:
@@ -60,7 +61,7 @@ def problems(found: dict[str, str], expected: list[str]) -> list[str]:
 def main(argv: list[str]) -> int:
     """Check the report in *argv[0]* against the names after it; 0 when all went red.
 
-    A leading ``--message TEXT`` also requires each failure's text to contain TEXT.
+    A leading ``--message TEXT`` also requires each failure's message to contain TEXT.
     """
     message = None
     if argv[:1] == ["--message"]:

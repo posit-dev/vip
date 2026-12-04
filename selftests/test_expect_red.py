@@ -19,7 +19,11 @@ _REPORT = """<testsuites><testsuite>
 <testcase classname="a" name="test_dup"/>
 <testcase classname="b" name="test_dup"><failure message="boom"/></testcase>
 <testcase classname="t" name="test_pam_bypass">
-<failure message="x">AssertionError: signed in with a wrong password</failure></testcase>
+<failure message="AssertionError: signed in with a wrong password">trace</failure></testcase>
+<testcase classname="t" name="test_pam_timeout">
+<failure message="TimeoutError: page.click: Timeout 30000ms exceeded">
+    raise AssertionError(f"signed {user!r} in with a wrong password")
+E   TimeoutError: page.click: Timeout 30000ms exceeded</failure></testcase>
 <testcase classname="t" name="test_pam_setup">
 <failure message="Failed: requires VIP_TEST_PASSWORD"/></testcase>
 </testsuite></testsuites>"""
@@ -72,7 +76,7 @@ def test_every_match_must_be_red(tmp_path, capsys):
     assert "test_login_ui" in out
 
 
-def test_message_matches_the_failure_body(tmp_path, capsys):
+def test_message_matches_the_failure_message(tmp_path, capsys):
     code, out = _run(tmp_path, capsys, "--message", "with a wrong password", "test_pam_bypass")
     assert code == 0, out
 
@@ -82,6 +86,13 @@ def test_a_failure_for_another_reason_is_not_red(tmp_path, capsys):
     code, out = _run(tmp_path, capsys, "--message", "with a wrong password", "test_pam_setup")
     assert code == 1
     assert "t::test_pam_setup: red for another reason against a broken deployment" in out
+
+
+def test_text_only_in_the_traceback_is_not_red(tmp_path, capsys):
+    """The source excerpt quotes the assertion even when a different exception fired."""
+    code, out = _run(tmp_path, capsys, "--message", "with a wrong password", "test_pam_timeout")
+    assert code == 1
+    assert "t::test_pam_timeout: red for another reason" in out
 
 
 def test_message_without_a_value_is_a_usage_error(capsys):
