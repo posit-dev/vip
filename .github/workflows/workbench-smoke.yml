@@ -354,8 +354,9 @@ jobs:
       # the login and reachability checks with a wrong password and an unreachable
       # server, then the wrong-password check with PAM made to accept any password
       # (pam_rootok in the auth section, #861); expect_red.py fails the job unless
-      # all three go red. Runs on one worker without per-worker accounts, so it signs
-      # in as the configured user. The PAM change comes last and is undone after.
+      # all three go red, and the PAM probe only counts when Workbench signed the
+      # user in with the wrong password. Runs on one worker without per-worker
+      # accounts, so it signs in as the configured user. The PAM change comes last and is undone after.
       - name: Require the checks to fail against a broken deployment
         run: |
           VIP_TEST_PASSWORD=not-the-password uv run pytest src/vip_tests/workbench/test_auth.py \
@@ -376,10 +377,14 @@ jobs:
           status=0
           uv run python scripts/ci/expect_red.py red-password.xml test_workbench_login || status=1
           uv run python scripts/ci/expect_red.py red-down.xml "test_product_server_is_reachable[Workbench]" || status=1
-          uv run python scripts/ci/expect_red.py red-pam.xml test_workbench_rejects_wrong_password || status=1
+          uv run python scripts/ci/expect_red.py --message "in with a wrong password" \
+            red-pam.xml test_workbench_rejects_wrong_password || status=1
           exit "${status}"
         env:
           CID: ${{ steps.workbench.outputs.CONTAINER_ID }}
+          # The PAM probe signs in with the real password after the wrong one; the
+          # first command's inline assignment overrides this for its own run.
+          VIP_TEST_PASSWORD: ${{ steps.workbench.outputs.WORKBENCH_PASSWORD }}
 
       # Tolerant, unretried upload -- see connect-smoke.yml's "Upload test
       # results" step for the full rationale, including why no safe retry
