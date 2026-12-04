@@ -470,6 +470,15 @@ def _submit_sign_in(
                 "The browser was already signed in to Workbench before a password was "
                 "entered, so the wrong-password check cannot run"
             )
+        # An SSO deployment left at the default provider redirects to its IdP, whose
+        # form (Keycloak's, say) reuses #username and #password; filling it would
+        # time out on Workbench's sign-in button instead of reaching a verdict.
+        idp_host = _external_idp_host(page.url, workbench_url)
+        if idp_host is not None:
+            attest.unproven(
+                f"Workbench redirected to the identity provider at {idp_host}, so "
+                "there is no Workbench password form to submit a wrong password to."
+            )
         try:
             page.locator(LoginPage.USERNAME).wait_for(state="visible", timeout=TIMEOUT_PAGE_LOAD)
         except PlaywrightTimeoutError:

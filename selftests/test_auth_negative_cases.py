@@ -170,6 +170,8 @@ class _WrongPasswordPage:
     def url(self) -> str:
         if self._shown == "session":
             return "https://wb.example.com/s/abc123/"
+        if self._outcomes[:1] == ["idp"]:
+            return "https://keycloak.example.com/realms/vip/protocol/openid-connect/auth"
         return "https://wb.example.com/auth-sign-in"
 
     def goto(self, url, *a, **k):
@@ -294,6 +296,14 @@ class TestWrongPasswordRejected:
         with pytest.raises(Skipped, match="No Workbench password form"):
             _check(page)
         assert page.submits == 0
+
+    def test_redirect_to_an_identity_provider_is_unproven(self):
+        """Keycloak's form also has #username and #password; it must not be filled."""
+        page = _WrongPasswordPage(["idp"])
+        with pytest.raises(Skipped, match=r"identity provider at keycloak\.example\.com") as skip:
+            _check(page)
+        assert skip.value.msg.startswith(UNPROVEN_SENTINEL)
+        assert page.filled == []
 
 
 @pytest.mark.parametrize(
