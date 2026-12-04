@@ -17,6 +17,7 @@ Feature: Authenticated package repositories
     When I query the authenticated repository without a token
     Then access is denied
 
+  @proves_package_manager_authenticated_repos
   Scenario: Authenticated repository allows access with a token
     Given Package Manager is running
     And a Package Manager token is configured

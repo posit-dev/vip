@@ -44,6 +44,49 @@ CATALOG: dict[str, Capability] = {
         Capability("connect.email", "Connect sends email", "connect"),
         Capability("connect.chronicle", "Chronicle runs inside Connect", "connect"),
         Capability("workbench.chronicle", "Chronicle collects Workbench telemetry", "workbench"),
+        Capability("connect.r_versions", "Connect has the expected R versions", "connect"),
+        Capability(
+            "connect.python_versions", "Connect has the expected Python versions", "connect"
+        ),
+        Capability("workbench.r_versions", "Workbench sessions run the expected R", "workbench"),
+        Capability(
+            "workbench.python_versions",
+            "Workbench sessions have the expected Python versions",
+            "workbench",
+        ),
+        Capability("workbench.data_sources", "Workbench reaches the data sources", "workbench"),
+        Capability(
+            "workbench.extensions_vscode", "VS Code has the required extensions", "workbench"
+        ),
+        Capability(
+            "workbench.extensions_positron", "Positron has the required extensions", "workbench"
+        ),
+        Capability(
+            "workbench.extensions_jupyterlab", "JupyterLab has the required extensions", "workbench"
+        ),
+        Capability(
+            "workbench.session_profiles",
+            "Sessions launch with the configured resource profiles",
+            "workbench",
+        ),
+        Capability("workbench.git_clone", "Sessions can clone a Git repository", "workbench"),
+        Capability("workbench.git_push", "Sessions can push to a Git repository", "workbench"),
+        Capability(
+            "workbench.idle_timeout", "Idle sessions suspend after the timeout", "workbench"
+        ),
+        Capability(
+            "workbench.kubernetes_capacity",
+            "Kubernetes sessions reach Active under load",
+            "workbench",
+        ),
+        Capability(
+            "package_manager.serves_packages", "Package Manager serves packages", "package_manager"
+        ),
+        Capability(
+            "package_manager.authenticated_repos",
+            "Authenticated repositories accept a token",
+            "package_manager",
+        ),
     )
 }
 
@@ -68,17 +111,53 @@ def declared(cfg: VIPConfig) -> list[Capability]:
         for product in ("connect", "workbench", "package_manager")
         if cfg.product_config(product).is_configured
     ]
+    runtimes = cfg.runtimes
     if cfg.connect.is_configured:
         ids += ["connect.login", "connect.api_key"]
         if cfg.email_enabled:
             ids.append("connect.email")
         if cfg.chronicle_enabled:
             ids.append("connect.chronicle")
+        if runtimes.r_versions:
+            ids.append("connect.r_versions")
+        if runtimes.python_versions:
+            ids.append("connect.python_versions")
     if cfg.workbench.is_configured:
-        ids.append("workbench.login")
-        if cfg.chronicle_enabled:
-            ids.append("workbench.chronicle")
+        ids += _workbench_ids(cfg)
+    if cfg.package_manager.is_configured:
+        ids.append("package_manager.serves_packages")
+        if cfg.package_manager.token:
+            ids.append("package_manager.authenticated_repos")
     return [CATALOG[cap_id] for cap_id in ids]
+
+
+def _workbench_ids(cfg: VIPConfig) -> list[str]:
+    wb = cfg.workbench
+    ids = ["workbench.login"]
+    if cfg.chronicle_enabled:
+        ids.append("workbench.chronicle")
+    if cfg.runtimes.r_versions:
+        ids.append("workbench.r_versions")
+    if cfg.runtimes.python_versions:
+        ids.append("workbench.python_versions")
+    if cfg.data_sources:
+        ids.append("workbench.data_sources")
+    ids.extend(
+        f"workbench.extensions_{ide}"
+        for ide in ("vscode", "positron", "jupyterlab")
+        if getattr(wb.extensions, ide)
+    )
+    if wb.session_profiles:
+        ids.append("workbench.session_profiles")
+    if wb.git_test is not None:
+        ids.append("workbench.git_clone")
+        if wb.git_test.auth_method == "https-token" and wb.git_test.token:
+            ids.append("workbench.git_push")
+    if wb.idle_timeout_minutes is not None:
+        ids.append("workbench.idle_timeout")
+    if wb.kubernetes.enabled:
+        ids.append("workbench.kubernetes_capacity")
+    return ids
 
 
 def evaluate(

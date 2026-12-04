@@ -443,6 +443,6 @@ def summary_status(data: ReportData) -> str:
     """
     if data.failed:
         return "FAIL"
-    if data.unproven:
+    if data.unproven or any(c.status == "unproven" for c in data.capabilities):
         return "UNPROVEN"
     return "PASS"

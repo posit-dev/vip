@@ -4,12 +4,14 @@ Feature: Connect R and Python versions
   I want to verify that the expected R and Python versions are available
   So that content can be deployed with the correct runtime
 
+  @proves_connect_r_versions
   Scenario: Expected R versions are available on Connect
     Given Connect is accessible at the configured URL
     And expected R versions are specified in vip.toml
     When I query Connect for available R versions
     Then all expected R versions are present
 
+  @proves_connect_python_versions
   Scenario: Expected Python versions are available on Connect
     Given Connect is accessible at the configured URL
     And expected Python versions are specified in vip.toml

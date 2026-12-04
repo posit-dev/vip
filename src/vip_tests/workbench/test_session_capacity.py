@@ -174,8 +174,14 @@ def _launch_session(
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def skipped_profiles() -> list[str]:
+    """Configured profiles the launch step could not exercise (disabled for the user)."""
+    return []
+
+
 @when("I launch sessions with the test resource profile", target_fixture="launched_sessions")
-def launch_sessions(page: Page, vip_config):
+def launch_sessions(page: Page, vip_config, skipped_profiles: list[str]):
     session_count = vip_config.workbench.session_count
     configured_profiles = vip_config.workbench.session_profiles
 
@@ -225,6 +231,8 @@ def launch_sessions(page: Page, vip_config):
             all_sessions.append({"name": name, "profile": profile})
         if profile_disabled:
             continue
+
+    skipped_profiles.extend(disabled_profiles)
 
     if not all_sessions and disabled_profiles:
         # No configured profile was launchable — there is no capacity to
@@ -283,3 +291,17 @@ def cleanup_sessions(
         except Exception:  # noqa: BLE001
             # Best-effort cleanup — don't mask the original failure/skip.
             pass
+
+
+@then("every configured resource profile was exercised")
+def configured_profiles_exercised(skipped_profiles: list[str], vip_config):
+    """A profile listed in vip.toml that could not launch was never verified.
+
+    Runs after cleanup, so the sessions that did launch are already gone. Auto-detected
+    profiles are a sample, so only an explicit session_profiles list is held to this.
+    """
+    if vip_config.workbench.session_profiles and skipped_profiles:
+        attest.unproven(
+            f"Configured resource profile(s) not exercised (disabled for the authenticated "
+            f"user): {', '.join(skipped_profiles)}"
+        )
