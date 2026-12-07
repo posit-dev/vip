@@ -23,6 +23,7 @@ from vip_tests.cross_product.test_ssl import (
     cert_valid,
     check_ssl_cert,
     http_port_no_content,
+    redirects_to_https,
     request_http,
 )
 
@@ -612,3 +613,49 @@ def test_request_http_does_not_classify_read_timeout_as_port_closed(monkeypatch)
 
     with pytest.raises(httpx.ReadTimeout):
         request_http("Connect", vip_config)
+
+
+# ---------------------------------------------------------------------------
+# request_http: TLS-only port answering plaintext with a 400
+# ---------------------------------------------------------------------------
+
+_GO_TLS_REJECTION = b"Client sent an HTTP request to an HTTPS server.\n"
+
+
+def _record_gets(monkeypatch, status, body):
+    calls = []
+
+    def fake_get(url, follow_redirects=False, timeout=10, **kwargs):
+        calls.append(follow_redirects)
+        return httpx.Response(status, content=body, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    return calls
+
+
+def test_request_http_classifies_go_tls_rejection_as_tls_only(monkeypatch):
+    """Connect on `[HTTPS] Listen = :3939` answers plaintext on that port with
+    Go's 400. It is enforcing HTTPS and cannot redirect there, so both checks
+    in the scenario pass, and there is nothing to follow.
+    """
+    calls = _record_gets(monkeypatch, 400, _GO_TLS_REJECTION)
+    vip_config = VIPConfig(connect=ConnectConfig(url="https://connect.example.com:3939"))
+
+    result = request_http("Connect", vip_config)
+
+    assert result["error"] == "tls_only"
+    assert result["status"] == 400
+    assert calls == [False]
+    redirects_to_https(result)  # no assertion error
+    http_port_no_content(result)  # no assertion error
+
+
+def test_request_http_still_fails_an_unrelated_400(monkeypatch):
+    _record_gets(monkeypatch, 400, b"Bad Request")
+    vip_config = VIPConfig(connect=ConnectConfig(url="https://connect.example.com"))
+
+    result = request_http("Connect", vip_config)
+
+    assert result["error"] is None
+    with pytest.raises(AssertionError, match="HTTP did not redirect to HTTPS"):
+        redirects_to_https(result)

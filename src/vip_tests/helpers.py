@@ -216,3 +216,23 @@ def pm_url_matches_repo_urls(pm_url: str, repo_urls: Iterable[str]) -> bool:
         if candidate_path == expected_path or candidate_path.startswith(expected_path + "/"):
             return True
     return False
+
+
+# Error pages a TLS listener sends back when a plaintext HTTP request reaches
+# its port. The port is open but serves nothing over plaintext, so HTTPS is
+# enforced even though the server answers instead of resetting the connection.
+_PLAINTEXT_ON_TLS_SIGNATURES = (
+    b"Client sent an HTTP request to an HTTPS server",  # Go net/http: Connect, Package Manager
+    b"The plain HTTP request was sent to HTTPS port",  # nginx
+)
+
+
+def rejected_plaintext_on_tls(resp: httpx.Response) -> bool:
+    """Return True if *resp* is a TLS-only port refusing a plaintext request.
+
+    Matches a known server's error text rather than any 400, so a 400 for
+    another reason still counts as a plaintext endpoint answering.
+    """
+    return resp.status_code == 400 and any(
+        sig in resp.content for sig in _PLAINTEXT_ON_TLS_SIGNATURES
+    )
