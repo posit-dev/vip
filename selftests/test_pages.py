@@ -119,29 +119,49 @@ class TestParseWorkbenchVersion:
 
 
 class _FakeLocator:
-    def __init__(self, page: _FakeDialogPage, selector: str):
+    """A locator in the fake page; ``scoped`` is True once filtered to New Session."""
+
+    def __init__(self, page: _FakeDialogPage, kind: str, *, scoped: bool = False):
         self._page = page
-        self._selector = selector
+        self._kind = kind
+        self._scoped = scoped
+
+    def _use(self) -> None:
+        if not self._scoped:
+            self._page.calls.append(f"unscoped-{self._kind}")
 
     @property
     def first(self) -> _FakeLocator:
         return self
 
+    def filter(self, *, has: _FakeLocator) -> _FakeLocator:
+        self._page.filtered_by = (has._kind, has._page.last_has_text)
+        return _FakeLocator(self._page, "dialog", scoped=True)
+
+    def locator(self, selector: str) -> _FakeLocator:
+        self._use()
+        assert selector == NewSessionDialog.CANCEL_BUTTON
+        return _FakeLocator(self._page, "cancel", scoped=self._scoped)
+
     def count(self) -> int:
-        if self._selector == NewSessionDialog.CANCEL_BUTTON:
+        self._use()
+        if self._kind == "cancel":
             return 1 if self._page.has_cancel else 0
         return 1 if self._page.open else 0
 
     def is_visible(self) -> bool:
+        self._use()
         return self._page.open
 
     def click(self, timeout: float | None = None) -> None:
+        self._use()
         self._page.calls.append("click-cancel")
         if self._page.click_error is not None:
             raise self._page.click_error
         self._page.open = False
 
     def wait_for(self, state: str, timeout: float | None = None) -> None:
+        self._use()
         self._page.calls.append(f"wait-{state}")
         if self._page.open:
             raise PlaywrightTimeoutError("dialog still visible")
@@ -158,7 +178,12 @@ class _FakeKeyboard:
 
 
 class _FakeDialogPage:
-    """Just enough of a Playwright ``Page`` to drive the dismiss helper."""
+    """Just enough of a Playwright ``Page`` to drive the dismiss helper.
+
+    Any locator used without first being filtered to the New Session dialog
+    records an ``unscoped-*`` call, so a test fails if the helper could act on
+    another open modal.
+    """
 
     def __init__(
         self,
@@ -172,16 +197,30 @@ class _FakeDialogPage:
         self.escape_closes = escape_closes
         self.click_error = click_error
         self.calls: list[str] = []
+        self.filtered_by: tuple[str, str | None] | None = None
+        self.last_has_text: str | None = None
         self.keyboard = _FakeKeyboard(self)
 
-    def locator(self, selector: str) -> _FakeLocator:
-        return _FakeLocator(self, selector)
+    def locator(self, selector: str, *, has_text: str | None = None) -> _FakeLocator:
+        self.last_has_text = has_text
+        kinds = {
+            NewSessionDialog.DIALOG: "dialog",
+            NewSessionDialog.TITLE: "title",
+            NewSessionDialog.CANCEL_BUTTON: "cancel",
+        }
+        return _FakeLocator(self, kinds[selector])
 
 
 class TestDismissNewSessionDialog:
     def test_cancel_selector_covers_both_dialog_generations(self):
         assert "#modalCancelBtn" in NewSessionDialog.CANCEL_BUTTON
-        assert "[role='dialog'] button:text-is('Cancel')" in NewSessionDialog.CANCEL_BUTTON
+        assert "button:text-is('Cancel')" in NewSessionDialog.CANCEL_BUTTON
+
+    def test_acts_only_on_the_new_session_dialog(self):
+        page = _FakeDialogPage(has_cancel=True)
+        dismiss_new_session_dialog(page)
+        assert page.filtered_by == ("title", "New Session")
+        assert not [c for c in page.calls if c.startswith("unscoped-")]
 
     def test_clicks_cancel_when_present(self):
         page = _FakeDialogPage(has_cancel=True)

@@ -56,8 +56,8 @@ class NewSessionDialog:
     SESSION_NAME = "input#rstudio_label_session_name"
     JOIN_CHECKBOX = "#modal-auto-join-button"
     LAUNCH_BUTTON = "button:text-is('Launch')"
-    # Legacy modal id, or the plain Cancel button of the redesigned dialog.
-    CANCEL_BUTTON = "#modalCancelBtn, [role='dialog'] button:text-is('Cancel')"
+    # Searched inside the New Session dialog: legacy modal id, or the plain Cancel button.
+    CANCEL_BUTTON = "#modalCancelBtn, button:text-is('Cancel')"
 
     # Resource configuration
     CPU_INPUT = "#rstudio_label_cpus"
@@ -335,13 +335,16 @@ def get_homepage(version: ProductVersion | str | None) -> type[Homepage]:
 def dismiss_new_session_dialog(page: Page) -> None:
     """Best-effort close of the New Session dialog; never raises.
 
-    Clicks Cancel when the dialog has one, presses Escape if it is still open,
-    then waits briefly for it to close, so no Workbench version needs a lookup
-    and a failed dismiss never hides the caller's skip reason.
+    Finds the dialog by its "New Session" title so another open modal is never
+    touched, clicks its Cancel button when it has one, presses Escape if it is
+    still open, then waits briefly for it to close. A failed dismiss never hides
+    the caller's skip reason.
     """
-    dialog = page.locator(NewSessionDialog.DIALOG)
+    dialog = page.locator(NewSessionDialog.DIALOG).filter(
+        has=page.locator(NewSessionDialog.TITLE, has_text="New Session")
+    )
     try:
-        cancel = page.locator(NewSessionDialog.CANCEL_BUTTON)
+        cancel = dialog.locator(NewSessionDialog.CANCEL_BUTTON)
         if cancel.count() > 0:
             cancel.first.click(timeout=TIMEOUT_QUICK)
     except PlaywrightError:
