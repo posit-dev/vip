@@ -336,9 +336,9 @@ def dismiss_new_session_dialog(page: Page) -> None:
     """Best-effort close of the New Session dialog; never raises.
 
     Finds the dialog by its "New Session" title so another open modal is never
-    touched, clicks its Cancel button when it has one, presses Escape if it is
-    still open, then waits briefly for it to close. A failed dismiss never hides
-    the caller's skip reason.
+    touched. Clicks its Cancel button when it has one and waits for the dialog
+    to close; if it is still open, focuses the dialog and presses Escape. A
+    failed dismiss never hides the caller's skip reason.
     """
     dialog = page.locator(NewSessionDialog.DIALOG).filter(
         has=page.locator(NewSessionDialog.TITLE, has_text="New Session")
@@ -347,15 +347,14 @@ def dismiss_new_session_dialog(page: Page) -> None:
         cancel = dialog.locator(NewSessionDialog.CANCEL_BUTTON)
         if cancel.count() > 0:
             cancel.first.click(timeout=TIMEOUT_QUICK)
+            dialog.first.wait_for(state="hidden", timeout=TIMEOUT_QUICK)
+            return
     except PlaywrightError:
         pass
     try:
         if dialog.count() > 0 and dialog.first.is_visible():
-            page.keyboard.press("Escape")
-    except PlaywrightError:
-        pass
-    try:
-        dialog.first.wait_for(state="hidden", timeout=TIMEOUT_QUICK)
+            dialog.first.press("Escape", timeout=TIMEOUT_QUICK)
+            dialog.first.wait_for(state="hidden", timeout=TIMEOUT_QUICK)
     except PlaywrightError:
         pass
 

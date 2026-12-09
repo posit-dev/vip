@@ -158,23 +158,32 @@ class _FakeLocator:
         self._page.calls.append("click-cancel")
         if self._page.click_error is not None:
             raise self._page.click_error
-        self._page.open = False
+        # Models the exit animation: the dialog stays visible until waited on.
+        self._page.closing = self._page.cancel_closes
+
+    def press(self, key: str, timeout: float | None = None) -> None:
+        self._use()
+        self._page.calls.append(f"press-{key}")
+        if self._page.escape_closes:
+            self._page.closing = True
 
     def wait_for(self, state: str, timeout: float | None = None) -> None:
         self._use()
         self._page.calls.append(f"wait-{state}")
+        if self._page.closing:
+            self._page.open = False
         if self._page.open:
             raise PlaywrightTimeoutError("dialog still visible")
 
 
 class _FakeKeyboard:
+    """A page-wide key press would reach whichever modal has focus."""
+
     def __init__(self, page: _FakeDialogPage):
         self._page = page
 
     def press(self, key: str) -> None:
-        self._page.calls.append(f"press-{key}")
-        if self._page.escape_closes:
-            self._page.open = False
+        self._page.calls.append(f"unscoped-keyboard-{key}")
 
 
 class _FakeDialogPage:
@@ -189,11 +198,14 @@ class _FakeDialogPage:
         self,
         *,
         has_cancel: bool,
+        cancel_closes: bool = True,
         escape_closes: bool = True,
         click_error: Exception | None = None,
     ):
         self.open = True
+        self.closing = False
         self.has_cancel = has_cancel
+        self.cancel_closes = cancel_closes
         self.escape_closes = escape_closes
         self.click_error = click_error
         self.calls: list[str] = []
@@ -234,11 +246,24 @@ class TestDismissNewSessionDialog:
         assert not page.open
         assert page.calls == ["press-Escape", "wait-hidden"]
 
+    def test_falls_back_to_escape_when_cancel_does_not_close(self):
+        page = _FakeDialogPage(has_cancel=True, cancel_closes=False)
+        dismiss_new_session_dialog(page)
+        assert not page.open
+        assert page.calls == ["click-cancel", "wait-hidden", "press-Escape", "wait-hidden"]
+
     def test_falls_back_to_escape_when_cancel_click_fails(self):
         page = _FakeDialogPage(has_cancel=True, click_error=PlaywrightError("detached"))
         dismiss_new_session_dialog(page)
         assert not page.open
         assert page.calls == ["click-cancel", "press-Escape", "wait-hidden"]
+
+    @pytest.mark.parametrize("has_cancel", [True, False])
+    def test_escape_is_sent_to_the_dialog_not_the_page(self, has_cancel):
+        page = _FakeDialogPage(has_cancel=has_cancel, cancel_closes=False)
+        dismiss_new_session_dialog(page)
+        assert "press-Escape" in page.calls
+        assert not [c for c in page.calls if c.startswith("unscoped-")]
 
     def test_never_raises_when_dialog_stays_open(self):
         page = _FakeDialogPage(
