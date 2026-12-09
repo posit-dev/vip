@@ -144,6 +144,8 @@ class _FakeLocator:
         return _FakeLocator(self._page, "cancel", scoped=self._scoped)
 
     def count(self) -> int:
+        if self._kind == "visible-dialogs":
+            return (1 if self._page.open else 0) + self._page.other_dialogs
         self._use()
         if self._kind == "cancel":
             return 1 if self._page.has_cancel else 0
@@ -201,8 +203,10 @@ class _FakeDialogPage:
         cancel_closes: bool = True,
         escape_closes: bool = True,
         click_error: Exception | None = None,
+        other_dialogs: int = 0,
     ):
         self.open = True
+        self.other_dialogs = other_dialogs
         self.closing = False
         self.has_cancel = has_cancel
         self.cancel_closes = cancel_closes
@@ -219,6 +223,7 @@ class _FakeDialogPage:
             NewSessionDialog.DIALOG: "dialog",
             NewSessionDialog.TITLE: "title",
             NewSessionDialog.CANCEL_BUTTON: "cancel",
+            f"{NewSessionDialog.DIALOG}:visible": "visible-dialogs",
         }
         return _FakeLocator(self, kinds[selector])
 
@@ -264,6 +269,13 @@ class TestDismissNewSessionDialog:
         dismiss_new_session_dialog(page)
         assert "press-Escape" in page.calls
         assert not [c for c in page.calls if c.startswith("unscoped-")]
+
+    @pytest.mark.parametrize("has_cancel", [True, False])
+    def test_no_escape_when_another_dialog_is_visible(self, has_cancel):
+        page = _FakeDialogPage(has_cancel=has_cancel, cancel_closes=False, other_dialogs=1)
+        dismiss_new_session_dialog(page)
+        assert page.open
+        assert not [c for c in page.calls if "Escape" in c]
 
     def test_never_raises_when_dialog_stays_open(self):
         page = _FakeDialogPage(

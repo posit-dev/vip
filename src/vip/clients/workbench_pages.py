@@ -335,10 +335,12 @@ def get_homepage(version: ProductVersion | str | None) -> type[Homepage]:
 def dismiss_new_session_dialog(page: Page) -> None:
     """Best-effort close of the New Session dialog; never raises.
 
-    Finds the dialog by its "New Session" title so another open modal is never
-    touched. Clicks its Cancel button when it has one and waits for the dialog
-    to close; if it is still open, focuses the dialog and presses Escape. A
-    failed dismiss never hides the caller's skip reason.
+    Finds the dialog by its "New Session" title, clicks its Cancel button when
+    it has one and waits for the dialog to close. If it is still open, presses
+    Escape only when it is the sole visible dialog, because Radix closes the
+    topmost layer on Escape regardless of focus and would otherwise dismiss a
+    modal stacked above it. A failed dismiss never hides the caller's skip
+    reason.
     """
     dialog = page.locator(NewSessionDialog.DIALOG).filter(
         has=page.locator(NewSessionDialog.TITLE, has_text="New Session")
@@ -352,7 +354,8 @@ def dismiss_new_session_dialog(page: Page) -> None:
     except PlaywrightError:
         pass
     try:
-        if dialog.count() > 0 and dialog.first.is_visible():
+        only_dialog = page.locator(f"{NewSessionDialog.DIALOG}:visible").count() == 1
+        if dialog.count() > 0 and dialog.first.is_visible() and only_dialog:
             dialog.first.press("Escape", timeout=TIMEOUT_QUICK)
             dialog.first.wait_for(state="hidden", timeout=TIMEOUT_QUICK)
     except PlaywrightError:
