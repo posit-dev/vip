@@ -17,7 +17,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pytest_bdd import given, scenario, then, when
 
 from vip import attest
-from vip.clients.workbench_pages import Homepage, NewSessionDialog
+from vip.clients.workbench_pages import Homepage, NewSessionDialog, dismiss_new_session_dialog
 from vip.config import VIPConfig
 from vip_tests.workbench.conftest import (
     TIMEOUT_CLEANUP,
@@ -141,12 +141,7 @@ def start_rstudio_session_for_job(page: Page, job_context: dict):
     ide_display = NewSessionDialog.ide_display_name("RStudio")
     ide_tab = dialog.get_by_role("tab", name=ide_display)
     if ide_tab.count() == 0:
-        cancel = page.locator(NewSessionDialog.CANCEL_BUTTON)
-        if cancel.count() > 0:
-            try:
-                cancel.click(timeout=TIMEOUT_QUICK)
-            except Exception:  # noqa: BLE001
-                pass
+        dismiss_new_session_dialog(page)
         attest.not_applicable("RStudio Pro IDE not available in this Workbench deployment")
 
     ide_tab.click(timeout=TIMEOUT_QUICK)
@@ -155,12 +150,7 @@ def start_rstudio_session_for_job(page: Page, job_context: dict):
     try:
         launch_btn.wait_for(state="visible", timeout=TIMEOUT_QUICK)
     except PlaywrightTimeoutError:
-        cancel = page.locator(NewSessionDialog.CANCEL_BUTTON)
-        if cancel.count() > 0:
-            try:
-                cancel.click(timeout=TIMEOUT_QUICK)
-            except Exception:  # noqa: BLE001
-                pass
+        dismiss_new_session_dialog(page)
         attest.unproven(
             "RStudio Pro tab opened but its Launch button never appeared, so no "
             "session could be started and the Background Jobs checks below never "
