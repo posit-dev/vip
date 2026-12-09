@@ -11,11 +11,12 @@ Mirrors: rstudio-pro/e2e/pages/homepage.page.ts and login.page.ts
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
 from typing import ClassVar, TypeVar
 
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
 
+from vip.timeouts import TIMEOUT_QUICK
 from vip.version import ProductVersion
 
 _T = TypeVar("_T")
@@ -55,7 +56,8 @@ class NewSessionDialog:
     SESSION_NAME = "input#rstudio_label_session_name"
     JOIN_CHECKBOX = "#modal-auto-join-button"
     LAUNCH_BUTTON = "button:text-is('Launch')"
-    CANCEL_BUTTON = "#modalCancelBtn"
+    # Legacy modal id, or the plain Cancel button of the redesigned dialog.
+    CANCEL_BUTTON = "#modalCancelBtn, [role='dialog'] button:text-is('Cancel')"
 
     # Resource configuration
     CPU_INPUT = "#rstudio_label_cpus"
@@ -292,12 +294,11 @@ def _resolve_by_version(
 ) -> _T:
     """Return the table entry for the highest threshold <= *version*.
 
-    Shared resolution logic for both the page-object factory
-    (``get_homepage``) and the behavior-strategy lookup
-    (``get_new_session_dialog_close_strategy``): both are UI-resolution
-    concerns rather than test-gating, so an unparseable or missing version
-    falls back to *oldest* instead of raising (unlike the pytest marker path
-    in ``plugin/selection.py``, there is no "skip" concept here).
+    Resolution logic behind the page-object factory (``get_homepage``). It is
+    a UI-resolution concern rather than test-gating, so an unparseable or
+    missing version falls back to *oldest* instead of raising (unlike the
+    pytest marker path in ``plugin/selection.py``, there is no "skip" concept
+    here).
     """
     if version is None:
         return oldest
@@ -327,49 +328,33 @@ def get_homepage(version: ProductVersion | str | None) -> type[Homepage]:
 
 
 # ---------------------------------------------------------------------------
-# New Session dialog close behavior (Escape vs. Cancel button)
+# New Session dialog dismissal
 # ---------------------------------------------------------------------------
-#
-# Unlike SESSION_DETAILS_DIALOG above, the 2026.05 shadcn redesign changed how
-# the New Session dialog is dismissed: the legacy `#modalCancelBtn` (see
-# `NewSessionDialog.CANCEL_BUTTON`, still used by existing step files) does
-# not exist in the new dialog at all -- pressing Escape closes it instead.
-# That's a BEHAVIOR difference, not a selector difference, so it can't be
-# expressed as a page-object override; it needs a strategy dict keyed by
-# version, mirroring idp.py's `_IDP_STRATEGIES` but keyed by version
-# threshold instead of a flat IdP name.
-#
-# These strategies are not wired into any step file yet (issue #409's job)
-# -- this only builds the resolution mechanism and its own selftest.
 
 
-def _close_dialog_via_cancel_button(page: Page) -> None:
-    """Dismiss the New Session dialog via the legacy Cancel button (pre-2026.05)."""
-    page.locator(NewSessionDialog.CANCEL_BUTTON).click()
+def dismiss_new_session_dialog(page: Page) -> None:
+    """Best-effort close of the New Session dialog; never raises.
 
-
-def _close_dialog_via_escape(page: Page) -> None:
-    """Dismiss the New Session dialog by pressing Escape (2026.05 shadcn onward)."""
-    page.keyboard.press("Escape")
-
-
-_NEW_SESSION_DIALOG_CLOSE_STRATEGIES: list[tuple[ProductVersion, Callable[[Page], None]]] = [
-    (ProductVersion("2026.05.0"), _close_dialog_via_escape),
-]
-
-
-def get_new_session_dialog_close_strategy(
-    version: ProductVersion | str | None,
-) -> Callable[[Page], None]:
-    """Return the function that dismisses the New Session dialog for *version*.
-
-    Same fallback policy as ``get_homepage``: ``None`` or an unparseable
-    string resolves to the oldest known strategy (the legacy Cancel button)
-    rather than raising.
+    Clicks Cancel when the dialog has one, presses Escape if it is still open,
+    then waits briefly for it to close, so no Workbench version needs a lookup
+    and a failed dismiss never hides the caller's skip reason.
     """
-    return _resolve_by_version(
-        version, _NEW_SESSION_DIALOG_CLOSE_STRATEGIES, _close_dialog_via_cancel_button
-    )
+    dialog = page.locator(NewSessionDialog.DIALOG)
+    try:
+        cancel = page.locator(NewSessionDialog.CANCEL_BUTTON)
+        if cancel.count() > 0:
+            cancel.first.click(timeout=TIMEOUT_QUICK)
+    except PlaywrightError:
+        pass
+    try:
+        if dialog.count() > 0 and dialog.first.is_visible():
+            page.keyboard.press("Escape")
+    except PlaywrightError:
+        pass
+    try:
+        dialog.first.wait_for(state="hidden", timeout=TIMEOUT_QUICK)
+    except PlaywrightError:
+        pass
 
 
 class LoginPage:

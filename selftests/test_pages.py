@@ -1,9 +1,8 @@
 """Tests for versioned Workbench page-object resolution.
 
 Covers ``get_homepage`` (versioned page-object factory) and
-``get_new_session_dialog_close_strategy`` (version-keyed behavior strategy
-dict), both in ``vip.clients.workbench_pages``, plus the cross-build
-coverage of the ``RStudioSession`` Workbench Jobs selectors.
+``dismiss_new_session_dialog``, both in ``vip.clients.workbench_pages``, plus
+the cross-build coverage of the ``RStudioSession`` Workbench Jobs selectors.
 """
 
 from __future__ import annotations
@@ -11,14 +10,15 @@ from __future__ import annotations
 from typing import ClassVar
 
 import pytest
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from vip.clients.workbench_pages import (
     Homepage,
     Homepage_2026_05,
-    _close_dialog_via_cancel_button,
-    _close_dialog_via_escape,
+    NewSessionDialog,
+    dismiss_new_session_dialog,
     get_homepage,
-    get_new_session_dialog_close_strategy,
     parse_workbench_version,
 )
 from vip.version import ProductVersion
@@ -118,38 +118,98 @@ class TestParseWorkbenchVersion:
         assert parse_workbench_version("Some other product 2026.07.0") is None
 
 
-class TestGetNewSessionDialogCloseStrategy:
-    def test_below_threshold_returns_cancel_button_strategy(self):
-        assert get_new_session_dialog_close_strategy("2026.04.9") is _close_dialog_via_cancel_button
+class _FakeLocator:
+    def __init__(self, page: _FakeDialogPage, selector: str):
+        self._page = page
+        self._selector = selector
 
-    def test_exact_threshold_returns_escape_strategy(self):
-        assert get_new_session_dialog_close_strategy("2026.05.0") is _close_dialog_via_escape
+    @property
+    def first(self) -> _FakeLocator:
+        return self
 
-    def test_above_threshold_returns_escape_strategy(self):
-        assert get_new_session_dialog_close_strategy("2027.01.0") is _close_dialog_via_escape
+    def count(self) -> int:
+        if self._selector == NewSessionDialog.CANCEL_BUTTON:
+            return 1 if self._page.has_cancel else 0
+        return 1 if self._page.open else 0
 
-    def test_none_falls_back_to_cancel_button_strategy(self):
-        assert get_new_session_dialog_close_strategy(None) is _close_dialog_via_cancel_button
+    def is_visible(self) -> bool:
+        return self._page.open
 
-    def test_unparseable_string_falls_back_to_cancel_button_strategy(self):
-        assert get_new_session_dialog_close_strategy("garbage") is _close_dialog_via_cancel_button
+    def click(self, timeout: float | None = None) -> None:
+        self._page.calls.append("click-cancel")
+        if self._page.click_error is not None:
+            raise self._page.click_error
+        self._page.open = False
 
-    def test_strategies_are_callables_accepting_a_page(self):
-        import inspect
-
-        for fn in (_close_dialog_via_cancel_button, _close_dialog_via_escape):
-            sig = inspect.signature(fn)
-            params = list(sig.parameters.values())
-            assert len(params) == 1
-            assert params[0].name == "page"
+    def wait_for(self, state: str, timeout: float | None = None) -> None:
+        self._page.calls.append(f"wait-{state}")
+        if self._page.open:
+            raise PlaywrightTimeoutError("dialog still visible")
 
 
-@pytest.mark.parametrize("version", ["2026.05.0", "2026.05.1", "2027.01.0"])
-def test_resolution_is_consistent_between_factory_and_strategy(version):
-    # Both tables share the same 2026.05.0 threshold in this codebase today;
-    # confirm they resolve in lockstep for versions at/after it.
-    assert get_homepage(version) is Homepage_2026_05
-    assert get_new_session_dialog_close_strategy(version) is _close_dialog_via_escape
+class _FakeKeyboard:
+    def __init__(self, page: _FakeDialogPage):
+        self._page = page
+
+    def press(self, key: str) -> None:
+        self._page.calls.append(f"press-{key}")
+        if self._page.escape_closes:
+            self._page.open = False
+
+
+class _FakeDialogPage:
+    """Just enough of a Playwright ``Page`` to drive the dismiss helper."""
+
+    def __init__(
+        self,
+        *,
+        has_cancel: bool,
+        escape_closes: bool = True,
+        click_error: Exception | None = None,
+    ):
+        self.open = True
+        self.has_cancel = has_cancel
+        self.escape_closes = escape_closes
+        self.click_error = click_error
+        self.calls: list[str] = []
+        self.keyboard = _FakeKeyboard(self)
+
+    def locator(self, selector: str) -> _FakeLocator:
+        return _FakeLocator(self, selector)
+
+
+class TestDismissNewSessionDialog:
+    def test_cancel_selector_covers_both_dialog_generations(self):
+        assert "#modalCancelBtn" in NewSessionDialog.CANCEL_BUTTON
+        assert "[role='dialog'] button:text-is('Cancel')" in NewSessionDialog.CANCEL_BUTTON
+
+    def test_clicks_cancel_when_present(self):
+        page = _FakeDialogPage(has_cancel=True)
+        dismiss_new_session_dialog(page)
+        assert not page.open
+        assert page.calls == ["click-cancel", "wait-hidden"]
+
+    def test_presses_escape_when_no_cancel_button(self):
+        page = _FakeDialogPage(has_cancel=False)
+        dismiss_new_session_dialog(page)
+        assert not page.open
+        assert page.calls == ["press-Escape", "wait-hidden"]
+
+    def test_falls_back_to_escape_when_cancel_click_fails(self):
+        page = _FakeDialogPage(has_cancel=True, click_error=PlaywrightError("detached"))
+        dismiss_new_session_dialog(page)
+        assert not page.open
+        assert page.calls == ["click-cancel", "press-Escape", "wait-hidden"]
+
+    def test_never_raises_when_dialog_stays_open(self):
+        page = _FakeDialogPage(
+            has_cancel=True,
+            escape_closes=False,
+            click_error=PlaywrightTimeoutError("not actionable"),
+        )
+        dismiss_new_session_dialog(page)
+        assert page.open
+        assert page.calls == ["click-cancel", "press-Escape", "wait-hidden"]
 
 
 class TestRStudioSessionWorkbenchJobsSelectors:
