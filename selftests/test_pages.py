@@ -7,6 +7,7 @@ the cross-build coverage of the ``RStudioSession`` Workbench Jobs selectors.
 
 from __future__ import annotations
 
+import re
 from typing import ClassVar
 
 import pytest
@@ -213,11 +214,13 @@ class _FakeDialogPage:
         self.escape_closes = escape_closes
         self.click_error = click_error
         self.calls: list[str] = []
-        self.filtered_by: tuple[str, str | None] | None = None
-        self.last_has_text: str | None = None
+        self.filtered_by: tuple[str, re.Pattern[str] | str | None] | None = None
+        self.last_has_text: re.Pattern[str] | str | None = None
         self.keyboard = _FakeKeyboard(self)
 
-    def locator(self, selector: str, *, has_text: str | None = None) -> _FakeLocator:
+    def locator(
+        self, selector: str, *, has_text: re.Pattern[str] | str | None = None
+    ) -> _FakeLocator:
         self.last_has_text = has_text
         kinds = {
             NewSessionDialog.DIALOG: "dialog",
@@ -236,7 +239,13 @@ class TestDismissNewSessionDialog:
     def test_acts_only_on_the_new_session_dialog(self):
         page = _FakeDialogPage(has_cancel=True)
         dismiss_new_session_dialog(page)
-        assert page.filtered_by == ("title", "New Session")
+        assert page.filtered_by is not None
+        kind, title = page.filtered_by
+        assert kind == "title"
+        assert isinstance(title, re.Pattern)
+        assert title.search("New Session")
+        assert title.search(" New Session ")
+        assert not title.search("New Session Settings")
         assert not [c for c in page.calls if c.startswith("unscoped-")]
 
     def test_clicks_cancel_when_present(self):

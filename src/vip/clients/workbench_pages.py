@@ -332,6 +332,10 @@ def get_homepage(version: ProductVersion | str | None) -> type[Homepage]:
 # ---------------------------------------------------------------------------
 
 
+# Whole-title match, so a dialog whose title only starts with "New Session" is not taken for it.
+_NEW_SESSION_TITLE = re.compile(r"^\s*New Session\s*$")
+
+
 def dismiss_new_session_dialog(page: Page) -> None:
     """Best-effort close of the New Session dialog; never raises.
 
@@ -343,7 +347,7 @@ def dismiss_new_session_dialog(page: Page) -> None:
     reason.
     """
     dialog = page.locator(NewSessionDialog.DIALOG).filter(
-        has=page.locator(NewSessionDialog.TITLE, has_text="New Session")
+        has=page.locator(NewSessionDialog.TITLE, has_text=_NEW_SESSION_TITLE)
     )
     try:
         cancel = dialog.locator(NewSessionDialog.CANCEL_BUTTON)
