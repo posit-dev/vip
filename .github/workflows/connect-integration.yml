@@ -141,8 +141,10 @@ jobs:
           results-file: connect-results.xml
 
       # Stop Connect
+      # An empty stop input puts with-connect in start mode, so skip this when
+      # Start Connect failed before creating a container.
       - name: Stop Connect
-        if: always()
+        if: always() && steps.connect.outputs.CONTAINER_ID != ''
         uses: posit-dev/with-connect@4f26a6a301716789d6451cc3afd878afdd52189b # main
         with:
           stop: ${{ steps.connect.outputs.CONTAINER_ID }}
