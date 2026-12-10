@@ -57,3 +57,9 @@ def test_every_declared_r_version_must_be_present_in_full():
 def test_the_r_probe_is_one_console_line():
     assert "\n" not in R_VERSIONS_R_EXPR
     assert "/opt/R/*/bin/R" in R_VERSIONS_R_EXPR
+
+
+def test_a_prerelease_does_not_stand_in_for_the_release():
+    output = "Python 3.14.0rc1;Python 3.13.9"
+    assert missing_versions(["3.14.0"], output) == ["3.14.0"]
+    assert missing_versions(["3.14.0rc1"], output) == []

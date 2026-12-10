@@ -28,8 +28,9 @@ def _version_probe(globs: list[str], path_names: list[str]) -> str:
 PYTHON_VERSIONS_R_EXPR = _version_probe(["/opt/python/*/bin/python3"], ["python3", "python"])
 R_VERSIONS_R_EXPR = _version_probe(["/opt/R/*/bin/R"], ["R"])
 
-_PYTHON = re.compile(r"Python (\d+\.\d+\.\d+)")
-_R = re.compile(r"R version (\d+\.\d+\.\d+)")
+# The whole version token, so a prerelease such as 3.14.0rc1 never matches 3.14.0.
+_PYTHON = re.compile(r"Python (\d+\.\d+\.\d+[^\s;]*)")
+_R = re.compile(r"R version (\d+\.\d+\.\d+[^\s;]*)")
 
 
 def found_versions(output: str, language: str = "python") -> list[str]:
