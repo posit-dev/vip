@@ -188,6 +188,11 @@ def launch_sessions(page: Page, vip_config, skipped_profiles: list[str]):
     if configured_profiles:
         # Explicit config — test only the listed profiles.
         profiles_to_test = configured_profiles
+        if session_count < 1:
+            attest.unproven(
+                f"workbench.session_count={session_count} launches no sessions, so the "
+                "configured resource profiles cannot be exercised"
+            )
     else:
         # Auto-detect from the dropdown.
         detected = _detect_profiles(page)
