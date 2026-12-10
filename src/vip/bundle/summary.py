@@ -36,6 +36,7 @@ EXCLUDED_FIELDS = SECRET_FIELDS | frozenset(
         "connect.detected_version",
         "workbench.detected_version",
         "package_manager.detected_version",
+        "workbench.git_test.synthesized",
     }
 )
 SUMMARIZED_FIELDS = frozenset(

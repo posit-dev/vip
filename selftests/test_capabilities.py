@@ -9,6 +9,7 @@ from gherkin.parser import Parser
 from vip import report_html, report_typst
 from vip.capabilities import CATALOG, MARKER_PREFIX, declared, evaluate, marker_name
 from vip.config import (
+    DEFAULT_PUBLIC_CLONE_URL,
     ConnectConfig,
     DataSourceEntry,
     GitTestConfig,
@@ -97,6 +98,17 @@ class TestDeclared:
         cfg = load_config(toml)
         assert cfg.workbench.git_test is not None
         assert "workbench.git_clone" not in _ids(cfg)
+
+    def test_an_explicit_block_for_the_default_repo_still_declares(self, tmp_path, monkeypatch):
+        """Writing [workbench.git_test] is a claim, even when it names the default repo."""
+        monkeypatch.setenv("VIP_GIT_TOKEN", "t")
+        toml = tmp_path / "vip.toml"
+        toml.write_text(
+            '[workbench]\nurl = "https://wb.example.com"\n\n[workbench.git_test]\n'
+            f'clone_url = "{DEFAULT_PUBLIC_CLONE_URL}"\nauth_method = "https-token"\n',
+            encoding="utf-8",
+        )
+        assert {"workbench.git_clone", "workbench.git_push"} <= set(_ids(load_config(toml)))
 
     def test_a_package_manager_token_declares_authenticated_repos(self):
         cfg = _cfg(pm=True)
