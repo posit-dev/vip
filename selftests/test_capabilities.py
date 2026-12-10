@@ -79,17 +79,22 @@ class TestDeclared:
             clone_url="https://example.com/r.git", auth_method="none"
         )
         cfg.workbench.idle_timeout_minutes = 5
-        cfg.workbench.kubernetes.enabled = True
         ids = set(_ids(cfg))
         assert {
             "workbench.extensions_vscode",
             "workbench.session_profiles",
             "workbench.git_clone",
             "workbench.idle_timeout",
-            "workbench.kubernetes_capacity",
         } <= ids
         assert "workbench.extensions_positron" not in ids
         assert "workbench.git_push" not in ids, "an anonymous clone has no token to push with"
+
+    def test_kubernetes_declares_no_capacity_capability(self):
+        # No scenario checks that sessions run as Kubernetes pods, so enabling
+        # Kubernetes in vip.toml claims nothing.
+        cfg = _cfg(workbench=True)
+        cfg.workbench.kubernetes.enabled = True
+        assert not any("kubernetes" in cap_id for cap_id in _ids(cfg))
 
     def test_the_default_git_clone_target_declares_nothing(self, tmp_path):
         """With no [workbench.git_test], VIP clones its own default repo; nothing is claimed."""

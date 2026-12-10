@@ -75,11 +75,6 @@ CATALOG: dict[str, Capability] = {
             "workbench.idle_timeout", "Idle sessions suspend after the timeout", "workbench"
         ),
         Capability(
-            "workbench.kubernetes_capacity",
-            "Kubernetes sessions reach Active under load",
-            "workbench",
-        ),
-        Capability(
             "package_manager.serves_packages", "Package Manager serves packages", "package_manager"
         ),
         Capability(
@@ -156,8 +151,6 @@ def _workbench_ids(cfg: VIPConfig) -> list[str]:
             ids.append("workbench.git_push")
     if wb.idle_timeout_minutes is not None:
         ids.append("workbench.idle_timeout")
-    if wb.kubernetes.enabled:
-        ids.append("workbench.kubernetes_capacity")
     return ids
 
 
