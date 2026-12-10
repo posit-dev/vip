@@ -17,7 +17,7 @@ import httpx
 import pytest
 
 from vip.config import VIPConfig
-from vip_tests.security.test_https import make_http_request, no_version_headers
+from vip_tests.security.test_https import https_enforced, make_http_request, no_version_headers
 
 
 def test_make_http_request_classifies_connect_error_as_refused(monkeypatch):
@@ -121,6 +121,53 @@ def test_make_http_request_does_not_classify_read_timeout_as_refused(monkeypatch
 
     with pytest.raises(httpx.ReadTimeout):
         make_http_request("https://connect.example.com", VIPConfig())
+
+
+# ---------------------------------------------------------------------------
+# make_http_request: TLS-only port answering plaintext with a 400
+# ---------------------------------------------------------------------------
+
+_GO_TLS_REJECTION = b"Client sent an HTTP request to an HTTPS server.\n"
+
+
+def _respond_with(monkeypatch, status, body):
+    def fake_get(url, follow_redirects=False, timeout=10, **kwargs):
+        return httpx.Response(status, content=body, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+
+
+def test_make_http_request_classifies_go_tls_rejection_as_tls_only(monkeypatch):
+    """Go's TLS listener (Connect, Package Manager) answers plaintext on its
+    HTTPS port with a 400 instead of resetting the connection. Nothing is
+    served over plaintext, so HTTPS is enforced.
+    """
+    _respond_with(monkeypatch, 400, _GO_TLS_REJECTION)
+
+    result = make_http_request("https://connect.example.com:3939", VIPConfig())
+
+    assert result["tls_only"] is True
+    assert result["refused"] is False
+    https_enforced(result)  # no assertion error
+
+
+def test_make_http_request_still_fails_an_unrelated_400(monkeypatch):
+    _respond_with(monkeypatch, 400, b"Bad Request")
+
+    result = make_http_request("https://connect.example.com", VIPConfig())
+
+    assert result["tls_only"] is False
+    with pytest.raises(AssertionError, match="got HTTP 400"):
+        https_enforced(result)
+
+
+def test_make_http_request_still_fails_real_content(monkeypatch):
+    _respond_with(monkeypatch, 200, b"<html>dashboard</html>")
+
+    result = make_http_request("https://connect.example.com", VIPConfig())
+
+    with pytest.raises(AssertionError, match="got HTTP 200"):
+        https_enforced(result)
 
 
 # ---------------------------------------------------------------------------

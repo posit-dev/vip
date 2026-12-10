@@ -3,6 +3,63 @@
 > Starting with `2026.7.0`, VIP moves from semantic versioning to calendar versioning (`YYYY.M.PATCH`, e.g. `2026.7.3`), cut on a weekly Thursday train rather than on every merge -- see `docs/development.md` ("Versioning and the release cadence") for the rule and the rationale. If you pin `posit-vip~=0.58` or `posit-vip<1.0`, that pin will stop matching new releases: `2026.7.0` satisfies neither constraint, so resolvers will silently stop selecting updates rather than erroring. Widen the pin (e.g. `posit-vip>=0.58`) to keep receiving releases.
 
 
+## v2026.12.0 (2026-12-03)
+
+### Bug Fixes
+
+- Allow unauthenticated Connect health checks ([#798](https://github.com/posit-dev/vip/pull/798), [`d237810`](https://github.com/posit-dev/vip/commit/d237810d1b205a5c296b2c15d3365dc8d3fac353))
+
+- **connect**: Assert an authenticated element after UI login ([#853](https://github.com/posit-dev/vip/pull/853), [`7e295b8`](https://github.com/posit-dev/vip/commit/7e295b898e168e668dd1eaf20a5182e55e79028b))
+
+- **package-manager**: Skip hidden repos in the UI scenarios ([#862](https://github.com/posit-dev/vip/pull/862), [`4ee10c7`](https://github.com/posit-dev/vip/commit/4ee10c7c6e01b7dcc73639d37932fa8b5204a0e4))
+
+### Chores
+
+- **deps**: Bump filelock from 4.3.0 to 4.3.1 in the python-dependencies group ([#870](https://github.com/posit-dev/vip/pull/870), [`2cc4ae0`](https://github.com/posit-dev/vip/commit/2cc4ae09c6cf70ee6674ffcccae6e31069d60a9f))
+
+- **deps**: Bump the actions-dependencies group with 3 updates ([#849](https://github.com/posit-dev/vip/pull/849), [`77c2975`](https://github.com/posit-dev/vip/commit/77c2975f0bb2a4bea31659ee6af0c7f0a3cb23d2))
+
+- **deps**: Bump the actions-dependencies group with 4 updates ([#871](https://github.com/posit-dev/vip/pull/871), [`50946a7`](https://github.com/posit-dev/vip/commit/50946a77ce550f43219848bbc411eaeab18935a2))
+
+- **deps**: Bump the python-dependencies group across 1 directory with 6 updates ([#850](https://github.com/posit-dev/vip/pull/850), [`daf867c`](https://github.com/posit-dev/vip/commit/daf867cb2345323e0d96394d9f499dfb7f3291ff))
+
+### Continuous Integration
+
+- Gate selftest coverage and cover config, kubernetes and idp ([#860](https://github.com/posit-dev/vip/pull/860), [`b9f3c1b`](https://github.com/posit-dev/vip/commit/b9f3c1bd2fa5a02c5fedf83088368a30e7dae57d))
+
+- Require auth and reachability checks to fail against a broken deployment ([#866](https://github.com/posit-dev/vip/pull/866), [`d5120fe`](https://github.com/posit-dev/vip/commit/d5120fe7588231051f3cf72b5a63ff08a19b53f6))
+
+### Documentation
+
+- Record decision not to enable TRY003, EM101 and EM102 ([#851](https://github.com/posit-dev/vip/pull/851), [`b08011e`](https://github.com/posit-dev/vip/commit/b08011e97f0628b95daffe30c61d530d3c855930))
+
+### Features
+
+- **plugin**: Detect Connect and Package Manager versions for min_version gating ([#863](https://github.com/posit-dev/vip/pull/863), [`093bdaa`](https://github.com/posit-dev/vip/commit/093bdaa0ce0e69f87f1102c862547f605f3a271a))
+
+- **reporting**: Attest which declared capabilities a run verified ([#865](https://github.com/posit-dev/vip/pull/865), [`a7b9cbe`](https://github.com/posit-dev/vip/commit/a7b9cbe6fcb6ff77b8e83eac921d90bf46119e67))
+
+### Refactoring
+
+- Move Workbench page objects into framework code ([#852](https://github.com/posit-dev/vip/pull/852), [`1f965e5`](https://github.com/posit-dev/vip/commit/1f965e5a90c2962be90bb7da78e7b1e968dda3d8))
+
+### Testing
+
+- Classify remaining skips as unproven or not-applicable ([#858](https://github.com/posit-dev/vip/pull/858), [`4474d39`](https://github.com/posit-dev/vip/commit/4474d39c6dd5054d4648c24bc051b67762e80a9b))
+
+- Guard every product-test skip and report missing R as unproven ([#864](https://github.com/posit-dev/vip/pull/864), [`5bc8efa`](https://github.com/posit-dev/vip/commit/5bc8efa655ae3019a52244577984a82466212fc2))
+
+- **auth**: Prove each auth check can fail ([#854](https://github.com/posit-dev/vip/pull/854), [`9d8c0aa`](https://github.com/posit-dev/vip/commit/9d8c0aaf199df09e495e223554a5564f97e036d0))
+
+- **connect**: Classify remaining skips as attest helpers ([#855](https://github.com/posit-dev/vip/pull/855), [`f57fc17`](https://github.com/posit-dev/vip/commit/f57fc1743248a5284c1e2f508d1a35f48f4fab0b))
+
+- **package-manager**: Classify skips as attest helpers ([#857](https://github.com/posit-dev/vip/pull/857), [`71f6655`](https://github.com/posit-dev/vip/commit/71f6655e1bc3e7c5252bc6e0464976a85ad91823))
+
+- **workbench**: Classify bare pytest.skip as attest helpers ([#856](https://github.com/posit-dev/vip/pull/856), [`010425f`](https://github.com/posit-dev/vip/commit/010425fc5bcc5fd1cce5e59df48f0817f706016b))
+
+- **workbench**: Cover the VS Code load-wait skip/fail split ([#859](https://github.com/posit-dev/vip/pull/859), [`fe0ab96`](https://github.com/posit-dev/vip/commit/fe0ab96f6b9b90bdd46f4aadfa2e9a2883bc3336))
+
+
 ## v2026.11.2 (2026-11-19)
 
 ### Bug Fixes

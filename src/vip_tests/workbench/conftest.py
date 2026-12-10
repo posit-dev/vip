@@ -52,8 +52,11 @@ from vip_tests.workbench.login import (
     _external_idp_host,
     _login_lock_path,
     _silent_sso_signin,
+    assert_wrong_password_rejected,
+    native_form_provider,
     oidc_login_lock,
     restore_shared_session,
+    starts_signed_out,
     workbench_login,
 )
 from vip_tests.workbench.naming import (
@@ -123,6 +126,8 @@ __all__ = [
     "_workbench_session_skip_message",
     "assert_homepage_loaded",
     "assert_signed_out",
+    "assert_wrong_password_rejected",
+    "native_form_provider",
     "cap_auto_detected_profiles",
     "capacity_session_prefix",
     "current_worker_id",
@@ -140,6 +145,7 @@ __all__ = [
     "wait_for_session_active",
     "wait_for_session_suspended",
     "wait_for_vscode_load",
+    "starts_signed_out",
     "workbench_login",
 ]
 

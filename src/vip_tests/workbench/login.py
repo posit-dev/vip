@@ -9,6 +9,7 @@ import os
 import re
 import tempfile
 import time
+import uuid
 import warnings
 from pathlib import Path
 from urllib.parse import urlparse
@@ -427,3 +428,166 @@ def workbench_login(
         # Transient error (e.g., rate limit) - retry
 
     raise AssertionError(f"Login failed after {max_retries} attempts")
+
+
+# Workbench answers a sign-in within auth-sign-in-throttle-seconds of the user's
+# previous one with this message, in the same error panel a rejected password
+# uses. It says nothing about the password, so it must not count as a rejection.
+_THROTTLE_ERROR = re.compile(r"temporary server error", re.IGNORECASE)
+# The only error that shows the password was checked and refused
+# ("Error: Incorrect or invalid username/password").
+_CREDENTIALS_ERROR = re.compile(r"incorrect or invalid", re.IGNORECASE)
+
+
+_SIGNED_IN = "signed in"
+
+
+def _submit_sign_in(
+    page: Page,
+    workbench_url: str,
+    username: str,
+    password: str,
+    *,
+    max_retries: int,
+    retry_delay: float,
+) -> str:
+    """Submit one sign-in, retrying the throttle error; return _SIGNED_IN or the error text.
+
+    Calls attest.unproven when no form appears, Workbench answers with nothing, or every
+    attempt is throttled, since none of those show how the credentials were judged.
+    """
+    homepage_logo = page.locator(Homepage.POSIT_LOGO)
+    error_panel = page.locator(LoginPage.ERROR_PANEL)
+    error_text = ""
+
+    for attempt in range(max_retries):
+        if attempt > 0:
+            time.sleep(retry_delay)
+        page.goto(workbench_url)
+        page.wait_for_load_state("load")
+        if homepage_logo.is_visible() or "/s/" in page.url:
+            raise AssertionError(
+                "The browser was already signed in to Workbench before a password was "
+                "entered, so the wrong-password check cannot run"
+            )
+        # An SSO deployment left at the default provider redirects to its IdP, whose
+        # form (Keycloak's, say) reuses #username and #password; filling it would
+        # time out on Workbench's sign-in button instead of reaching a verdict.
+        idp_host = _external_idp_host(page.url, workbench_url)
+        if idp_host is not None:
+            attest.unproven(
+                f"Workbench redirected to the identity provider at {idp_host}, so "
+                "there is no Workbench password form to submit a wrong password to."
+            )
+        try:
+            page.locator(LoginPage.USERNAME).wait_for(state="visible", timeout=TIMEOUT_PAGE_LOAD)
+        except PlaywrightTimeoutError:
+            attest.unproven(
+                f"No Workbench password form appeared at {page.url}, so a password "
+                "could not be submitted."
+            )
+
+        page.fill(LoginPage.USERNAME, username)
+        page.fill(LoginPage.PASSWORD, password)
+        page.click(LoginPage.BUTTON)
+
+        try:
+            homepage_logo.or_(error_panel).wait_for(state="visible", timeout=TIMEOUT_PAGE_LOAD)
+        except PlaywrightTimeoutError:
+            # A sign-in can land straight in a running session's IDE, which has neither
+            # the homepage logo nor the error panel; /home tells whether it signed in.
+            if "/s/" in page.url:
+                page.goto(f"{workbench_url}/home")
+                page.wait_for_load_state("load")
+                if homepage_logo.is_visible():
+                    return _SIGNED_IN
+            attest.unproven(
+                f"Workbench showed neither an error nor the homepage at {page.url} "
+                f"after a sign-in as {username!r}, so how it was judged is unknown."
+            )
+
+        if homepage_logo.is_visible():
+            return _SIGNED_IN
+        error_text = (page.locator(LoginPage.ERROR_TEXT).text_content() or "").strip()
+        if not _THROTTLE_ERROR.search(error_text):
+            return error_text
+
+    attest.unproven(
+        f"Workbench answered all {max_retries} sign-ins for {username!r} with its "
+        "sign-in throttle error, so the password check never ran."
+    )
+    return error_text
+
+
+def assert_wrong_password_rejected(
+    page: Page,
+    workbench_url: str,
+    username: str,
+    password: str,
+    *,
+    max_retries: int = 3,
+    retry_delay: float = 6.0,
+) -> None:
+    """Fail if Workbench signs *username* in with a random wrong password.
+
+    Only the invalid-credentials error counts as a rejection; any other error is
+    unproven. That error also appears for an unknown account, so the check then signs in
+    with the real *password* and is unproven unless that works. A throttle error is
+    retried after *retry_delay* seconds, so a run adds at most *max_retries* failed
+    sign-ins to any lockout counter (and usually one).
+    """
+    wrong_password = f"vip-wrong-{uuid.uuid4().hex}"
+    outcome = _submit_sign_in(
+        page,
+        workbench_url,
+        username,
+        wrong_password,
+        max_retries=max_retries,
+        retry_delay=retry_delay,
+    )
+    if outcome == _SIGNED_IN:
+        raise AssertionError(
+            f"Workbench signed {username!r} in with a wrong password. Check the auth "
+            "section of the PAM profile (/etc/pam.d/rstudio) for pam_rootok.so or "
+            "another module that succeeds without checking the password."
+        )
+    if not _CREDENTIALS_ERROR.search(outcome):
+        attest.unproven(
+            f"Workbench answered a wrong password for {username!r} with "
+            f"{outcome or 'an empty error'!r}, not an invalid-credentials error, "
+            "so this does not show the password was checked."
+        )
+
+    # Wait out the sign-in throttle before the confirming sign-in.
+    time.sleep(retry_delay)
+    outcome = _submit_sign_in(
+        page,
+        workbench_url,
+        username,
+        password,
+        max_retries=max_retries,
+        retry_delay=retry_delay,
+    )
+    if outcome != _SIGNED_IN:
+        attest.unproven(
+            f"{username!r} could not sign in with the configured password either "
+            f"({outcome or 'an empty error'!r}), so the wrong-password rejection does not "
+            "show that Workbench checked the password of a working account."
+        )
+
+
+# Providers whose sign-in is Workbench's own username/password form (LDAP runs
+# through PAM too), so a wrong password can be submitted.
+_NATIVE_FORM_PROVIDERS = ("password", "ldap")
+
+
+def native_form_provider(auth_provider: str) -> bool:
+    """Whether *auth_provider* signs in through Workbench's own password form."""
+    return auth_provider in _NATIVE_FORM_PROVIDERS
+
+
+def starts_signed_out(test_name: str, auth_provider: str) -> bool:
+    """Whether the Workbench auth scenario *test_name* must start without stored auth state."""
+    if test_name.startswith("test_workbench_rejects_wrong_password"):
+        return native_form_provider(auth_provider)
+    return test_name.startswith("test_workbench_login") and auth_provider == "password"

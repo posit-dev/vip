@@ -5,13 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pytest_bdd import given, scenario, then, when
 
 from vip import attest
-from vip.clients.workbench_pages import Homepage, NewSessionDialog
+from vip.clients.workbench_pages import Homepage, NewSessionDialog, dismiss_new_session_dialog
 from vip_tests.workbench.conftest import (
     TIMEOUT_CLEANUP,
     TIMEOUT_DIALOG,
@@ -99,33 +98,6 @@ def python_versions_specified(expected_python_versions):
         attest.not_applicable("No expected Python versions specified in vip.toml [runtimes]")
 
 
-def _dismiss_dialog(page: Page) -> None:
-    """Best-effort close of the New Session dialog.
-
-    The legacy ``#modalCancelBtn`` (``NewSessionDialog.CANCEL_BUTTON``) is not
-    present/actionable in the current Workbench New Session dialog, so a direct
-    click hangs until timeout.  Try the cancel button briefly, fall back to
-    pressing Escape, and never let dialog teardown fail an assertion-focused
-    test.  Mirrors the defensive dismiss in ``test_ide_launch._dismiss_dialog_and_skip``.
-    """
-    dialog = page.locator(NewSessionDialog.DIALOG)
-    try:
-        cancel = page.locator(NewSessionDialog.CANCEL_BUTTON)
-        if cancel.count() > 0:
-            cancel.click(timeout=TIMEOUT_QUICK)
-    except (PlaywrightTimeoutError, PlaywrightError):
-        pass
-    try:
-        if dialog.count() > 0 and dialog.first.is_visible():
-            page.keyboard.press("Escape")
-    except (PlaywrightTimeoutError, PlaywrightError):
-        pass
-    try:
-        expect(dialog).not_to_be_visible(timeout=TIMEOUT_QUICK)
-    except (AssertionError, PlaywrightTimeoutError, PlaywrightError):
-        pass
-
-
 def _open_dialog_with_rstudio_tab(page: Page):
     """Open the New Session dialog and activate the RStudio Pro IDE tab.
 
@@ -148,7 +120,7 @@ def _open_dialog_with_rstudio_tab(page: Page):
     ide_display = NewSessionDialog.ide_display_name("RStudio")  # "RStudio Pro"
     ide_tab = dialog.get_by_role("tab", name=ide_display)
     if ide_tab.count() == 0:
-        _dismiss_dialog(page)
+        dismiss_new_session_dialog(page)
         attest.not_applicable(f"{ide_display} IDE not available in this Workbench deployment")
     ide_tab.click(timeout=TIMEOUT_QUICK)
 
@@ -159,7 +131,7 @@ def _open_dialog_with_rstudio_tab(page: Page):
             state="visible", timeout=TIMEOUT_QUICK
         )
     except PlaywrightTimeoutError:
-        _dismiss_dialog(page)
+        dismiss_new_session_dialog(page)
         attest.not_applicable(
             f"{ide_display} tab opened but Launch button did not appear — "
             "the IDE may not be installed or available on this Workbench instance"

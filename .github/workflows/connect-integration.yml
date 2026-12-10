@@ -141,8 +141,10 @@ jobs:
           results-file: connect-results.xml
 
       # Stop Connect
+      # An empty stop input puts with-connect in start mode, so skip this when
+      # Start Connect failed before creating a container.
       - name: Stop Connect
-        if: always()
+        if: always() && steps.connect.outputs.CONTAINER_ID != ''
         uses: posit-dev/with-connect@4f26a6a301716789d6451cc3afd878afdd52189b # main
         with:
           stop: ${{ steps.connect.outputs.CONTAINER_ID }}
@@ -155,7 +157,7 @@ jobs:
     if: ${{ failure() }}
     steps:
       - name: Notify Slack
-        uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
           webhook: ${{ secrets.SLACK_WEBHOOK_CONNECT_CI }}
           webhook-type: incoming-webhook

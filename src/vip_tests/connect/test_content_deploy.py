@@ -356,7 +356,10 @@ def _get_bundle(name: str, connect_client) -> dict[str, str]:
                 "def root():\n"
                 '    return {"message": "VIP fastapi OK"}\n'
             ),
-            "requirements.txt": "fastapi\nuvicorn\n",
+            # opentelemetry-api 1.46.0 changed get_logger(), and fastapi 0.165.1's
+            # telemetry middleware then answers every request with a 500. Drop the
+            # cap once a fastapi release supports 1.46.
+            "requirements.txt": "fastapi\nuvicorn\nopentelemetry-api<1.46\n",
             "manifest.json": json.dumps(
                 {
                     "version": 1,

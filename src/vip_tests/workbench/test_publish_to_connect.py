@@ -26,7 +26,7 @@ from pytest_bdd import given, scenario, then, when
 
 from vip import attest
 from vip.clients.connect import _VIP_CONTENT_TAG
-from vip.clients.workbench_pages import Homepage, NewSessionDialog
+from vip.clients.workbench_pages import Homepage, NewSessionDialog, dismiss_new_session_dialog
 from vip.output import info
 from vip_tests.workbench.conftest import (
     TIMEOUT_DIALOG,
@@ -263,7 +263,6 @@ def user_logged_in(
 @given("the user opens a VS Code session")
 def open_vscode_session(page: Page, publish_context: dict):
     """Start a VS Code session and wait for it to reach Active state."""
-    from playwright.sync_api import Error as PlaywrightError
     from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
     session_name = unique_session_name(_FILENAME)
@@ -279,12 +278,7 @@ def open_vscode_session(page: Page, publish_context: dict):
     ide_display = NewSessionDialog.ide_display_name("VS Code")
     ide_tab = dialog.get_by_role("tab", name=ide_display)
     if ide_tab.count() == 0:
-        try:
-            cancel = page.locator(NewSessionDialog.CANCEL_BUTTON)
-            if cancel.count() > 0:
-                cancel.click(timeout=TIMEOUT_QUICK)
-        except (PlaywrightTimeoutError, PlaywrightError):
-            pass
+        dismiss_new_session_dialog(page)
         attest.not_applicable("VS Code IDE not available in this Workbench deployment")
 
     ide_tab.click(timeout=TIMEOUT_QUICK)
@@ -293,12 +287,7 @@ def open_vscode_session(page: Page, publish_context: dict):
     try:
         launch_btn.wait_for(state="visible", timeout=TIMEOUT_QUICK)
     except PlaywrightTimeoutError:
-        try:
-            cancel = page.locator(NewSessionDialog.CANCEL_BUTTON)
-            if cancel.count() > 0:
-                cancel.click(timeout=TIMEOUT_QUICK)
-        except (PlaywrightTimeoutError, PlaywrightError):
-            pass
+        dismiss_new_session_dialog(page)
         attest.not_applicable(
             "VS Code tab opened but Launch button did not appear — "
             "the IDE may not be installed or fully available on this Workbench instance"
