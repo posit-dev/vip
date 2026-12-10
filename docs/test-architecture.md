@@ -95,7 +95,7 @@ A pass/fail count covers only the tests that ran. `vip.capabilities` starts from
 Scenario: User can log in via the web UI
 ```
 
-For a Scenario Outline that proves a different capability per row, put the tag on each `Examples:` block, as `prerequisites/test_components.feature` does. At the end of a run each capability is verified (a tagged scenario passed), unproven (a tagged scenario ran but none passed, which includes a skip), or not checked (the run selected none of its scenarios, as with `--categories` or `-k`). The report shows the result in its Declared Capabilities section. It does not change the exit code yet.
+For a Scenario Outline that proves a different capability per row, put the tag on each `Examples:` block, as `prerequisites/test_components.feature` does. At the end of a run each capability is verified (a tagged scenario passed), unproven (a tagged scenario ran but none passed, which includes a skip), or not checked (the run selected none of its scenarios, as with `--categories` or `-k`). The report shows the result in its Declared Capabilities section, and an unproven capability fails the run with exit code 6, the same as an unproven check (`--allow-unproven` opts out). That catches a capability the config declares whose check skipped as not applicable: `vip.toml` said the deployment has it, and nothing showed it does.
 
 To add a capability, add it to `CATALOG` and `declared()` in `src/vip/capabilities.py`, then tag the scenario that proves it. `selftests/test_capabilities.py` fails until both halves exist.
 

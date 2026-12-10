@@ -32,5 +32,8 @@ def check_connectivity_to_each_data_source(data_sources, vip_config):
 
 @then("all data sources respond successfully")
 def all_ok(ds_results):
-    failures = [r for r in ds_results if not r["ok"]]
+    failures = [r for r in ds_results if not r["ok"] and not r.get("unprobed")]
     assert not failures, f"Data source failures: {failures}"
+    unprobed = [r for r in ds_results if r.get("unprobed")]
+    if unprobed:
+        attest.unproven(f"Data sources VIP could not probe: {unprobed}")

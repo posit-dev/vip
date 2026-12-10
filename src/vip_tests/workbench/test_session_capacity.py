@@ -34,6 +34,7 @@ from vip_tests.workbench.conftest import (
     capacity_session_prefix,
     format_capacity_failure,
     quit_owned_sessions_via_page,
+    select_profile_option,
     submit_new_session_dialog,
     wait_for_session_active,
 )
@@ -118,7 +119,8 @@ def _launch_session(
     """Open the New Session dialog, optionally select a resource profile, and launch.
 
     Raises ``ResourceProfileDisabledError`` if the selected profile is disabled for
-    the authenticated user.
+    the authenticated user, or (as its ``ResourceProfileNotOfferedError`` subclass) not
+    offered at all.
     """
     page.locator(Homepage.NEW_SESSION_BUTTON).first.click(timeout=TIMEOUT_DIALOG)
 
@@ -144,17 +146,7 @@ def _launch_session(
             else:
                 profile_dropdown.click()
                 page.wait_for_timeout(500)
-                option = page.locator(f"[role='option']:has-text('{profile}')").first
-                option.wait_for(state="visible", timeout=TIMEOUT_QUICK)
-                if _option_is_disabled(option):
-                    # Profile is offered but disabled for this user (e.g. a
-                    # group-restricted profile). Clicking would just block
-                    # until timeout, so close the dialog and signal the caller.
-                    page.keyboard.press("Escape")
-                    page.keyboard.press("Escape")
-                    expect(dialog).to_be_hidden(timeout=TIMEOUT_DIALOG)
-                    raise ResourceProfileDisabledError(profile)
-                option.click(timeout=TIMEOUT_QUICK)
+                select_profile_option(page, profile)
         else:
             attest.unproven(f"Resource profile dropdown not available; cannot select '{profile}'")
 
@@ -174,14 +166,25 @@ def _launch_session(
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def skipped_profiles() -> list[str]:
+    """Configured profiles the launch step could not exercise (disabled for the user)."""
+    return []
+
+
 @when("I launch sessions with the test resource profile", target_fixture="launched_sessions")
-def launch_sessions(page: Page, vip_config):
+def launch_sessions(page: Page, vip_config, skipped_profiles: list[str]):
     session_count = vip_config.workbench.session_count
     configured_profiles = vip_config.workbench.session_profiles
 
     if configured_profiles:
         # Explicit config — test only the listed profiles.
         profiles_to_test = configured_profiles
+        if session_count < 1:
+            attest.unproven(
+                f"workbench.session_count={session_count} launches no sessions, so the "
+                "configured resource profiles cannot be exercised"
+            )
     else:
         # Auto-detect from the dropdown.
         detected = _detect_profiles(page)
@@ -226,6 +229,8 @@ def launch_sessions(page: Page, vip_config):
         if profile_disabled:
             continue
 
+    skipped_profiles.extend(disabled_profiles)
+
     if not all_sessions and disabled_profiles:
         # No configured profile was launchable — there is no capacity to
         # exercise. Skip rather than fail so the scenario is reported as
@@ -233,8 +238,8 @@ def launch_sessions(page: Page, vip_config):
         # distinct from an actual capacity failure.
         names = ", ".join(disabled_profiles)
         attest.not_applicable(
-            f"Resource profile(s) '{names}' are disabled for the authenticated "
-            "user (likely a group/entitlement restriction)"
+            f"Resource profile(s) '{names}' are not offered or are disabled for the "
+            "authenticated user (likely a group/entitlement restriction)"
         )
 
     return all_sessions
@@ -283,3 +288,17 @@ def cleanup_sessions(
         except Exception:  # noqa: BLE001
             # Best-effort cleanup — don't mask the original failure/skip.
             pass
+
+
+@then("every configured resource profile was exercised")
+def configured_profiles_exercised(skipped_profiles: list[str], vip_config):
+    """A profile listed in vip.toml that could not launch was never verified.
+
+    Runs after cleanup, so the sessions that did launch are already gone. Auto-detected
+    profiles are a sample, so only an explicit session_profiles list is held to this.
+    """
+    if vip_config.workbench.session_profiles and skipped_profiles:
+        attest.unproven(
+            "Configured resource profile(s) not exercised (not offered, or disabled for "
+            f"the authenticated user): {', '.join(skipped_profiles)}"
+        )

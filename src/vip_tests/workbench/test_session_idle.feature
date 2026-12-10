@@ -1,6 +1,7 @@
 @workbench @performance
 Feature: Workbench idle session auto-suspend behavior
 
+  @proves_workbench_idle_timeout
   Scenario: Idle session auto-suspends after the configured timeout
     Given the configured idle timeout is known
     And the configured idle grace window is known

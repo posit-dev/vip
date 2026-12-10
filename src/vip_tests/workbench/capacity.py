@@ -38,6 +38,51 @@ class ResourceProfileDisabledError(Exception):
         self.profile = profile
 
 
+class ResourceProfileNotOfferedError(ResourceProfileDisabledError):
+    """Raised when no resource profile option matches the requested name at all.
+
+    Callers treat it like a disabled profile: the profile was not exercised.
+    """
+
+
+def profile_option_index(texts: list[str], profile: str) -> int | None:
+    """Index of the option that names *profile*, or None when none does.
+
+    Workbench labels an option with the profile name plus a resource suffix, as in
+    ``Small (1 CPU, 2GB RAM)``. Matching the whole name keeps ``Small`` from selecting
+    ``Extra Small``, which a substring match would.
+    """
+    wanted = profile.strip()
+    for index, text in enumerate(texts):
+        label = text.strip()
+        if label == wanted or label.startswith(f"{wanted} ("):
+            return index
+    return None
+
+
+def select_profile_option(page: Page, profile: str) -> None:
+    """Pick *profile* in the open custom resource-profile dropdown.
+
+    Raises ``ResourceProfileNotOfferedError`` when no option names it and
+    ``ResourceProfileDisabledError`` when its option is disabled for the user; both
+    close the dialog first.
+    """
+    options = page.locator("[role='option']")
+    options.first.wait_for(state="visible", timeout=TIMEOUT_QUICK)
+    index = profile_option_index(options.all_text_contents(), profile)
+    option = options.nth(index) if index is not None else None
+    if option is None or _option_is_disabled(option):
+        # Clicking a disabled option just blocks until timeout, so close the dialog
+        # and let the caller record the profile as not exercised.
+        page.keyboard.press("Escape")
+        page.keyboard.press("Escape")
+        expect(page.locator(NewSessionDialog.DIALOG)).to_be_hidden(timeout=TIMEOUT_DIALOG)
+        if option is None:
+            raise ResourceProfileNotOfferedError(profile)
+        raise ResourceProfileDisabledError(profile)
+    option.click(timeout=TIMEOUT_QUICK)
+
+
 def _option_is_disabled(option: Locator) -> bool:
     """Return True if a ``[role='option']`` is disabled for the current user.
 

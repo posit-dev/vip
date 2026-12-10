@@ -160,7 +160,7 @@ not -- a configured product whose authentication never completed, say -- is
 reported as **unproven** rather than as an ordinary skip: it carries an
 `UNPROVEN:` prefix in JUnit, SARIF level `warning`, and exits **6** so a
 pipeline can tell "the deployment is broken" (exit 1) from "the deployment
-could not be checked" (exit 6). Pass `--allow-unproven` to exit 0 anyway. `results.json` also records provenance
+could not be checked" (exit 6). The same applies to a capability `vip.toml` declares (a configured product, a listed runtime, an enabled feature) when no check proved it: the report's Declared Capabilities section names it, and the run exits 6. Pass `--allow-unproven` to exit 0 anyway. `results.json` also records provenance
 for the run (VIP version, duration, Python version, platform, and whether the
 slow checks were excluded) so an archived report can be traced back to what
 produced it.

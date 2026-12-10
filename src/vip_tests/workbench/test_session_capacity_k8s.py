@@ -29,9 +29,9 @@ from vip_tests.workbench.conftest import (
     TIMEOUT_DIALOG,
     TIMEOUT_QUICK,
     ResourceProfileDisabledError,
-    _option_is_disabled,
     k8s_session_prefix,
     quit_owned_sessions_via_page,
+    select_profile_option,
     submit_new_session_dialog,
     wait_for_session_active,
 )
@@ -52,7 +52,8 @@ def _launch_session(page: Page, session_name: str, profile: str | None = None) -
     """Open the New Session dialog and launch with an optional resource profile.
 
     Raises ``ResourceProfileDisabledError`` if the selected profile is disabled for
-    the authenticated user.
+    the authenticated user, or (as its ``ResourceProfileNotOfferedError`` subclass) not
+    offered at all.
     """
     page.locator(Homepage.NEW_SESSION_BUTTON).first.click(timeout=TIMEOUT_DIALOG)
 
@@ -74,17 +75,7 @@ def _launch_session(page: Page, session_name: str, profile: str | None = None) -
             else:
                 profile_dropdown.click()
                 page.wait_for_timeout(500)
-                option = page.locator(f"[role='option']:has-text('{profile}')").first
-                option.wait_for(state="visible", timeout=TIMEOUT_QUICK)
-                if _option_is_disabled(option):
-                    # Profile is offered but disabled for this user (e.g. a
-                    # group-restricted profile). Clicking would just block
-                    # until timeout, so close the dialog and signal the caller.
-                    page.keyboard.press("Escape")
-                    page.keyboard.press("Escape")
-                    expect(dialog).to_be_hidden(timeout=TIMEOUT_DIALOG)
-                    raise ResourceProfileDisabledError(profile)
-                option.click(timeout=TIMEOUT_QUICK)
+                select_profile_option(page, profile)
         else:
             attest.unproven(f"Resource profile dropdown not available; cannot select '{profile}'")
 
@@ -183,12 +174,19 @@ def record_node_count(k8s_client: KubernetesClient) -> int:
     return k8s_client.node_count()
 
 
+def _require_sessions(count: int, setting: str) -> None:
+    """Report unproven when *setting* asks for no sessions, so nothing was exercised."""
+    if count < 1:
+        attest.unproven(f"{setting}={count} launches no sessions, so there is nothing to check")
+
+
 @when(
     "I launch sessions until the current node capacity is full",
     target_fixture="launched_sessions",
 )
 def launch_to_fill_capacity(page: Page, vip_config, k8s_client: KubernetesClient) -> list[dict]:
     session_count = vip_config.workbench.session_count
+    _require_sessions(session_count, "workbench.session_count")
     prefix = k8s_session_prefix()
     sessions = []
     for i in range(session_count):
@@ -219,6 +217,7 @@ def launch_quick_succession(page: Page, vip_config) -> list[dict]:
 )
 def launch_up_to_max(page: Page, vip_config) -> list[dict]:
     max_sessions = vip_config.workbench.kubernetes.max_sessions
+    _require_sessions(max_sessions, "workbench.kubernetes.max_sessions")
     prefix = k8s_session_prefix()
     sessions = []
     for i in range(max_sessions):
@@ -231,6 +230,7 @@ def launch_up_to_max(page: Page, vip_config) -> list[dict]:
 @when("I launch multiple sessions concurrently", target_fixture="launched_sessions")
 def launch_concurrently(page: Page, vip_config) -> list[dict]:
     count = vip_config.workbench.session_count
+    _require_sessions(count, "workbench.session_count")
     prefix = k8s_session_prefix()
     sessions = []
     for i in range(count):
