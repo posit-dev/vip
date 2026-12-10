@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 
 import pytest
@@ -21,7 +20,8 @@ from vip_tests.workbench.conftest import (
     unique_session_name,
     workbench_login,
 )
-from vip_tests.workbench.pages import ConsolePaneSelectors, RStudioSession
+from vip_tests.workbench.exec import rstudio_eval
+from vip_tests.workbench.pages import RStudioSession
 
 pytestmark = pytest.mark.order(60)
 
@@ -30,10 +30,9 @@ _FILENAME = Path(__file__).name
 # Types that support an HTTP connectivity check via base R
 _HTTP_TYPES = {"http", "api"}
 
-# Time (ms) to wait for the R console input to become visible after IDE load
-_TIMEOUT_CONSOLE_READY = 30_000
-# Time (ms) to wait for R command output to appear after pressing Enter
-_TIMEOUT_R_OUTPUT = 15_000
+# Time (ms) for one connectivity probe to finish in the R console; the TCP probe
+# itself gives up after 10 s.
+_TIMEOUT_R_OUTPUT = 30_000
 
 
 @scenario("test_data_sources.feature", "External data sources are reachable from Workbench")
@@ -74,31 +73,6 @@ def _start_session(page: Page, session_name: str) -> None:
     page.locator(NewSessionDialog.LAUNCH_BUTTON).click(timeout=TIMEOUT_QUICK)
 
 
-def _execute_r_command(page: Page, command: str) -> str:
-    """Type an R command into the RStudio console and return the output pane text."""
-    console_input = page.locator(ConsolePaneSelectors.INPUT)
-    expect(console_input).to_be_visible(timeout=_TIMEOUT_CONSOLE_READY)
-
-    # The console input is an Ace editor <div>, not a real <input>/<textarea>,
-    # so Locator.fill() raises "Element is not an <input>...". Select-all +
-    # delete to clear any leftover text (this helper runs once per data source
-    # in a loop), then type real keystrokes into the focused hidden Ace textarea
-    # (matches test_packages.py). Use ControlOrMeta so select-all maps to Cmd+A
-    # on macOS, where Ctrl+A is "go to line start" and would not clear the input.
-    console_input.click()
-    page.keyboard.press("ControlOrMeta+a")
-    page.keyboard.press("Backspace")
-    console_input.type(command)
-    console_input.press("Enter")
-
-    # Brief pause to let R evaluate before reading the output pane
-    time.sleep(1)
-
-    output_el = page.locator(ConsolePaneSelectors.OUTPUT_ELEMENT)
-    expect(output_el).to_be_visible(timeout=_TIMEOUT_R_OUTPUT)
-    return output_el.inner_text()
-
-
 def _check_http_source_in_r(page: Page, url: str) -> tuple[bool, str | None]:
     """Use base R to attempt an HTTP GET from within a Workbench session.
 
@@ -113,7 +87,7 @@ def _check_http_source_in_r(page: Page, url: str) -> tuple[bool, str | None]:
         "  cat('VIP_HTTP_OK\\n')"
         "}, error=function(e) cat('VIP_HTTP_ERR:', conditionMessage(e), '\\n'))"
     )
-    output = _execute_r_command(page, r_code)
+    output = rstudio_eval(page, r_code, timeout=_TIMEOUT_R_OUTPUT)
     if "VIP_HTTP_OK" in output:
         return True, None
     # Extract error message after the sentinel, if present
@@ -136,7 +110,7 @@ def _check_tcp_source_in_r(page: Page, host: str, port: int) -> tuple[bool, str 
         "  cat('VIP_TCP_OK\\n')"
         "}, error=function(e) cat('VIP_TCP_ERR:', conditionMessage(e), '\\n'))"
     )
-    output = _execute_r_command(page, r_code)
+    output = rstudio_eval(page, r_code, timeout=_TIMEOUT_R_OUTPUT)
     if "VIP_TCP_OK" in output:
         return True, None
     for line in output.splitlines():
