@@ -14,7 +14,7 @@ import httpx
 _DB_HOST_PORT_RE = re.compile(
     r"(?:jdbc:[a-z]+://|[a-z]+://)"  # scheme (including jdbc: prefix)
     r"(?:[^@]*@)?"  # optional user:pass@
-    r"([^/:@?]+)"  # host
+    r"(\[[^\]]+\]|[^/:@?]+)"  # host, or a bracketed IPv6 literal
     r"(?::(\d+))?",  # optional :port
     re.IGNORECASE,
 )
@@ -56,7 +56,7 @@ def _extract_host_port(connection_string: str, ds_type: str) -> tuple[str, int] 
     match = _DB_HOST_PORT_RE.search(connection_string)
     if not match:
         return None
-    host = match.group(1)
+    host = match.group(1).strip("[]")
     raw_port = match.group(2)
     # Fall back to well-known defaults keyed by DS type when the port is absent.
     port = int(raw_port) if raw_port else _DEFAULT_PORTS.get(ds_type.lower(), 0)
@@ -78,9 +78,8 @@ def check_data_source_connectivity(data_sources, verify: bool | str = True) -> l
     runner (correct network path, firewall rules, DNS resolution), which
     is the meaningful check we can perform without DB drivers.
 
-    If the host/port cannot be parsed from the connection string, we fall
-    back to verifying that the connection string is non-empty and add a
-    note in the error field explaining the limitation.
+    If the host/port cannot be parsed from the connection string, nothing
+    can be checked, so the result is marked ``unprobed`` rather than ok.
 
     Args:
         data_sources: Sequence of DataSourceEntry objects from vip_config.
