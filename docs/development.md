@@ -175,8 +175,9 @@ The tag push triggers two workflows:
   published package by installing `posit-vip==<version>` from PyPI and running
   `vip --version`.
 - `docker.yml` -- builds and pushes the container image to
-  `ghcr.io/posit-dev/vip`, then pulls the pushed tag back and runs `vip version`
-  as a sanity check.
+  `ghcr.io/posit-dev/vip` for `linux/amd64` and `linux/arm64` (arm64 under
+  QEMU emulation), then pulls the pushed tag back for each platform and runs
+  `vip version` as a sanity check.
 
 ### Versioning and the release cadence
 
