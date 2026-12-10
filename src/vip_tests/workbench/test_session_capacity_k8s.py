@@ -29,9 +29,9 @@ from vip_tests.workbench.conftest import (
     TIMEOUT_DIALOG,
     TIMEOUT_QUICK,
     ResourceProfileDisabledError,
-    _option_is_disabled,
     k8s_session_prefix,
     quit_owned_sessions_via_page,
+    select_profile_option,
     submit_new_session_dialog,
     wait_for_session_active,
 )
@@ -52,7 +52,8 @@ def _launch_session(page: Page, session_name: str, profile: str | None = None) -
     """Open the New Session dialog and launch with an optional resource profile.
 
     Raises ``ResourceProfileDisabledError`` if the selected profile is disabled for
-    the authenticated user.
+    the authenticated user, or (as its ``ResourceProfileNotOfferedError`` subclass) not
+    offered at all.
     """
     page.locator(Homepage.NEW_SESSION_BUTTON).first.click(timeout=TIMEOUT_DIALOG)
 
@@ -74,17 +75,7 @@ def _launch_session(page: Page, session_name: str, profile: str | None = None) -
             else:
                 profile_dropdown.click()
                 page.wait_for_timeout(500)
-                option = page.locator(f"[role='option']:has-text('{profile}')").first
-                option.wait_for(state="visible", timeout=TIMEOUT_QUICK)
-                if _option_is_disabled(option):
-                    # Profile is offered but disabled for this user (e.g. a
-                    # group-restricted profile). Clicking would just block
-                    # until timeout, so close the dialog and signal the caller.
-                    page.keyboard.press("Escape")
-                    page.keyboard.press("Escape")
-                    expect(dialog).to_be_hidden(timeout=TIMEOUT_DIALOG)
-                    raise ResourceProfileDisabledError(profile)
-                option.click(timeout=TIMEOUT_QUICK)
+                select_profile_option(page, profile)
         else:
             attest.unproven(f"Resource profile dropdown not available; cannot select '{profile}'")
 

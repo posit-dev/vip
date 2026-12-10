@@ -38,6 +38,7 @@ from vip_tests.workbench.capacity import (
     _option_is_disabled,
     cap_auto_detected_profiles,
     profile_size_key,
+    select_profile_option,
     submit_new_session_dialog,
 )
 from vip_tests.workbench.cleanup import (
@@ -136,6 +137,7 @@ __all__ = [
     "k8s_session_prefix",
     "oidc_login_lock",
     "profile_size_key",
+    "select_profile_option",
     "quit_owned_sessions_via_page",
     "submit_new_session_dialog",
     "raise_if_session_failed",
