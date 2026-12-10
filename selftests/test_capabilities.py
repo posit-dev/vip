@@ -15,6 +15,7 @@ from vip.config import (
     PackageManagerConfig,
     VIPConfig,
     WorkbenchConfig,
+    load_config,
 )
 from vip.reporting import CapabilityResult, ReportData, TestResult
 
@@ -88,6 +89,14 @@ class TestDeclared:
         } <= ids
         assert "workbench.extensions_positron" not in ids
         assert "workbench.git_push" not in ids, "an anonymous clone has no token to push with"
+
+    def test_the_default_git_clone_target_declares_nothing(self, tmp_path):
+        """With no [workbench.git_test], VIP clones its own default repo; nothing is claimed."""
+        toml = tmp_path / "vip.toml"
+        toml.write_text('[workbench]\nurl = "https://wb.example.com"\n', encoding="utf-8")
+        cfg = load_config(toml)
+        assert cfg.workbench.git_test is not None
+        assert "workbench.git_clone" not in _ids(cfg)
 
     def test_a_package_manager_token_declares_authenticated_repos(self):
         cfg = _cfg(pm=True)

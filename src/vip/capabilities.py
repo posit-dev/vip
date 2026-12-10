@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from vip.config import VIPConfig
+from vip.config import DEFAULT_PUBLIC_CLONE_URL, VIPConfig
 
 VERIFIED = "verified"
 NOT_CHECKED = "not_checked"
@@ -149,7 +149,9 @@ def _workbench_ids(cfg: VIPConfig) -> list[str]:
     )
     if wb.session_profiles:
         ids.append("workbench.session_profiles")
-    if wb.git_test is not None:
+    # The default public clone is VIP's own fallback when [workbench.git_test] is absent,
+    # not something the deployment claims.
+    if wb.git_test is not None and wb.git_test.clone_url not in ("", DEFAULT_PUBLIC_CLONE_URL):
         ids.append("workbench.git_clone")
         if wb.git_test.auth_method == "https-token" and wb.git_test.token:
             ids.append("workbench.git_push")
