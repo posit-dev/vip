@@ -8,15 +8,15 @@ from pytest_bdd import given, scenario, then, when
 
 from vip import attest
 from vip.clients.workbench_pages import Homepage
-from vip.plugin import _auth_session_key
 from vip_tests.workbench.barrier import SIGNOUT_BARRIER_TIMEOUT, wait_for_other_workers
 from vip_tests.workbench.conftest import (
     TIMEOUT_DIALOG,
     assert_homepage_loaded,
     assert_signed_out,
     assert_wrong_password_rejected,
+    has_shared_auth_session,
     native_form_provider,
-    restore_shared_session,
+    restore_session_after_signout,
     starts_signed_out,
     workbench_login,
 )
@@ -33,7 +33,7 @@ _LOGIN_ORDER = 10
 # session on disk) are using. Inheriting the module's order(10) -- the earliest
 # mark in the whole Workbench suite -- ran it before nearly everything else,
 # while sibling xdist workers were mid-test. Order it last instead, and have it
-# put the session back afterwards (see restore_shared_session in conftest).
+# put the session back afterwards (see restore_session_after_signout in conftest).
 _SIGNOUT_ORDER = 95
 
 
@@ -63,7 +63,7 @@ def _other_workers_finished(request: pytest.FixtureRequest) -> None:
 
     Workbench sign-out revokes every cookie the account holds, not just this browser's.
     """
-    if request.config.stash.get(_auth_session_key, None) is None:
+    if not has_shared_auth_session(request.config):
         return
     waiting = wait_for_other_workers(request.config, SIGNOUT_BARRIER_TIMEOUT)
     if waiting:
@@ -75,14 +75,10 @@ def _other_workers_finished(request: pytest.FixtureRequest) -> None:
 
 
 @pytest.fixture
-def _restore_session_after_signout(page: Page, workbench_url: str):
-    """Put the shared Workbench session back after the sign-out scenario."""
+def _restore_session_after_signout(request: pytest.FixtureRequest, page: Page, workbench_url: str):
+    """Put the shared Workbench session back after the sign-out scenario, when there is one."""
     yield
-    import time as _t  # TEMP-DEBUG
-    _s = _t.monotonic()
-    _ok = restore_shared_session(page, workbench_url)
-    import logging as _l  # TEMP-DEBUG
-    _l.getLogger("vip.tmp").warning("TIMING restore=%.1fs ok=%s url=%s", _t.monotonic() - _s, _ok, page.url)
+    restore_session_after_signout(request.config, page, workbench_url)
 
 
 @pytest.fixture

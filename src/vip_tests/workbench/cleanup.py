@@ -352,7 +352,4 @@ def _cleanup_sessions(
         return
     page: Page = request.getfixturevalue("page")
     yield
-    import time as _t  # TEMP-DEBUG
-    _s = _t.monotonic()
     _run_session_cleanup(page, workbench_client, vip_config, _wb_cleanup_state)
-    logger.warning("TIMING cleanup=%.1fs api_reachable=%s url=%s", _t.monotonic() - _s, _wb_cleanup_state["api_reachable"], page.url)
