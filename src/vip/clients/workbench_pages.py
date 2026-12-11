@@ -195,6 +195,9 @@ class Homepage:
         """Selector for an Active session's join link (scope it to the session row)."""
         return f"a[title='join {name}']"
 
+    # Shown in place of the session table when the account has no sessions.
+    SESSION_LIST_EMPTY = "text=Get started by creating a new session"
+
     @staticmethod
     def session_checkbox(name: str) -> str:
         """Selector for session selection checkbox."""

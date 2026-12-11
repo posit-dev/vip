@@ -340,7 +340,7 @@ jobs:
           # shellcheck disable=SC2086 # word splitting is how the file list is passed
           uv run pytest $files \
             -v -rs -n "${WORKERS}" \
-            --durations=20 -o junit_logging=all \
+            --durations=20 \
             --vip-config=vip.toml \
             --junitxml=smoke-results.xml
         env:

@@ -683,8 +683,6 @@ class WorkbenchClient(BaseClient):
         """
         try:
             resp = self._client.get("/api/sessions")
-            import logging as _l  # TEMP-DEBUG
-            _l.getLogger("vip.tmp").warning("PROBE status=%s ct=%s loc=%s body=%r hist=%s", resp.status_code, resp.headers.get("content-type"), resp.headers.get("location"), resp.text[:200], [h.status_code for h in resp.history])
             if resp.status_code != 200:
                 return False
             return isinstance(resp.json(), list)

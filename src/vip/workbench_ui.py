@@ -136,15 +136,28 @@ def _wait_for_session_list(page: Page) -> None:
     sessions (issue #467).  Wait first for the homepage shell (the New Session
     button, present regardless of session count -- this is the same readiness
     signal ``assert_homepage_loaded`` uses), then for the first session-row
-    checkbox.  If no checkbox appears within the window the homepage is
-    genuinely empty (or still loading), so return quietly and let the caller
-    enumerate zero.  Best-effort: never raises.
+    checkbox *or* the empty-state message, so an account with no sessions
+    returns at once instead of waiting out the timeout.  The empty message is
+    confirmed by letting the network go idle and re-counting the rows, in case
+    it shows before the list arrives.  If neither appears within the window,
+    return quietly and let the caller enumerate zero.  Best-effort: never raises.
     """
-    for selector in (Homepage.NEW_SESSION_BUTTON, "[aria-label^='select ']"):
-        try:
-            page.locator(selector).first.wait_for(state="visible", timeout=TIMEOUT_PAGE_LOAD)
-        except Exception:  # noqa: BLE001
-            pass
+    try:
+        page.locator(Homepage.NEW_SESSION_BUTTON).first.wait_for(
+            state="visible", timeout=TIMEOUT_PAGE_LOAD
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    rows = page.locator("[aria-label^='select ']")
+    try:
+        rows.or_(page.locator(Homepage.SESSION_LIST_EMPTY)).first.wait_for(
+            state="visible", timeout=TIMEOUT_PAGE_LOAD
+        )
+        if rows.count() == 0:
+            page.wait_for_load_state("networkidle", timeout=TIMEOUT_DIALOG_PROBE)
+            rows.first.wait_for(state="visible", timeout=TIMEOUT_DIALOG_PROBE)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def quit_vip_sessions_via_ui(
@@ -182,17 +195,7 @@ def quit_vip_sessions_via_ui(
                 base_url,
             )
             return 0
-        import time as _t  # TEMP-DEBUG
-        _s = _t.monotonic()
         _wait_for_session_list(page)
-        logger.warning("TIMING wait_for_session_list=%.1fs", _t.monotonic() - _s)  # TEMP-DEBUG
-        try:  # TEMP-DEBUG
-            _n = page.locator("[aria-label^='select ']").count()
-            _txt = page.locator("body").inner_text()[:600]
-            _html = page.evaluate("() => (document.querySelector('main') || document.body).innerHTML.slice(0, 2500)")
-            logger.warning("DOM checkboxes=%s text=%r html=%r", _n, _txt, _html)
-        except Exception as _e:
-            logger.warning("DOM dump failed %s", _e)
         for _ in range(max_iterations):
             checkboxes = page.locator("[aria-label^='select ']")
             labels = [

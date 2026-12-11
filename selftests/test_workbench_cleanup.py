@@ -1216,3 +1216,89 @@ def test_token_sweep_targets_this_workers_own_account(monkeypatch):
     )
     cleanup._quit_vip_sessions_via_token(client, _token_config(), owner="gw1")
     assert users == ["alice-gw1"]
+
+
+# ---------------------------------------------------------------------------
+# _wait_for_session_list returns as soon as the list is rendered, even when empty
+# ---------------------------------------------------------------------------
+
+
+class _ClockPage:
+    """Homepage double with a virtual clock: a wait on something absent costs its timeout.
+
+    *rows* is the number of session checkboxes painted, *empty_shown* whether the
+    empty-state message is up, and *rows_after_idle* how many rows appear once the
+    network goes idle (a list that arrives after the empty message).
+    """
+
+    def __init__(self, *, rows=0, empty_shown=False, rows_after_idle=0):
+        self.rows = rows
+        self.empty_shown = empty_shown
+        self.rows_after_idle = rows_after_idle
+        self.elapsed_ms = 0
+
+    def _visible(self, kind):
+        if kind == "button":
+            return True
+        if kind == "rows":
+            return self.rows > 0
+        if kind == "empty":
+            return self.empty_shown
+        return self._visible("rows") or self._visible("empty")
+
+    def locator(self, selector):
+        from vip.clients.workbench_pages import Homepage
+
+        if selector == Homepage.NEW_SESSION_BUTTON:
+            return _ClockLocator(self, "button")
+        if selector == Homepage.SESSION_LIST_EMPTY:
+            return _ClockLocator(self, "empty")
+        return _ClockLocator(self, "rows")
+
+    def wait_for_load_state(self, state, timeout=None):
+        self.rows = max(self.rows, self.rows_after_idle)
+
+
+class _ClockLocator:
+    def __init__(self, page, kind):
+        self._page = page
+        self._kind = kind
+
+    @property
+    def first(self):
+        return self
+
+    def or_(self, other):
+        return _ClockLocator(self._page, "either")
+
+    def count(self):
+        return self._page.rows if self._kind == "rows" else 0
+
+    def wait_for(self, *, state=None, timeout=None):
+        if not self._page._visible(self._kind):
+            self._page.elapsed_ms += timeout
+            raise RuntimeError("timed out")
+
+
+def test_wait_for_session_list_returns_at_once_on_an_empty_homepage():
+    from vip.workbench_ui import _wait_for_session_list
+
+    page = _ClockPage(empty_shown=True)
+    _wait_for_session_list(page)
+    assert page.elapsed_ms < 5_000
+
+
+def test_wait_for_session_list_sees_rows_that_arrive_after_the_empty_message():
+    from vip.workbench_ui import _wait_for_session_list
+
+    page = _ClockPage(empty_shown=True, rows_after_idle=2)
+    _wait_for_session_list(page)
+    assert page.rows == 2
+
+
+def test_wait_for_session_list_still_waits_when_nothing_has_rendered():
+    from vip.workbench_ui import _wait_for_session_list
+
+    page = _ClockPage()
+    _wait_for_session_list(page)  # must not raise
+    assert page.elapsed_ms >= 15_000
