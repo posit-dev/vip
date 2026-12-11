@@ -127,9 +127,11 @@ def _complete_sso_if_needed(page: Page) -> bool:
         return False  # no valid IdP session to complete SSO silently
 
 
-# True once the homepage's initial session-model fetch (``.../model?timestamp=0``) has finished.
-_SESSION_MODEL_LOADED_JS = """() => performance.getEntriesByType('resource').some(
-    e => /\\/model\\?timestamp=0(&|$)/.test(e.name) && e.responseEnd > 0)"""
+# True once a session row is painted or the homepage's initial session-model fetch
+# (``.../model?timestamp=0``) has finished, i.e. the list can no longer be late.
+_SESSION_LIST_SETTLED_JS = """() => !!document.querySelector("[aria-label^='select ']")
+    || performance.getEntriesByType('resource').some(
+        e => /\\/model\\?timestamp=0(&|$)/.test(e.name) && e.responseEnd > 0)"""
 _NEXT_PAINT_JS = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
 
 
@@ -147,7 +149,7 @@ def _wait_for_session_list(page: Page) -> None:
     returns at once instead of waiting out the timeout.  The empty message only
     counts once the page's initial session-model fetch has finished (the
     homepage long-polls, so the network never goes idle); if that cannot be
-    confirmed, keep waiting for rows until the time budget runs out.  If
+    confirmed, keep waiting for a row until the time budget runs out.  If
     nothing appears, return quietly and let the caller enumerate zero.
     Best-effort: never raises.
     """
@@ -165,14 +167,15 @@ def _wait_for_session_list(page: Page) -> None:
         )
         if rows.count() > 0:
             return
-        if page.evaluate(_SESSION_MODEL_LOADED_JS):
-            # Let React paint the fetched rows before trusting the empty state.
-            page.evaluate(_NEXT_PAINT_JS)
-            return
         remaining = TIMEOUT_PAGE_LOAD - int((time.monotonic() - started) * 1000)
         # Playwright reads timeout=0 as "no timeout", so a spent budget skips the wait.
-        if remaining > 0:
-            rows.first.wait_for(state="visible", timeout=remaining)
+        if remaining <= 0:
+            return
+        # Whichever comes first: a row paints, or the model fetch ends with no sessions.
+        page.wait_for_function(_SESSION_LIST_SETTLED_JS, timeout=remaining)
+        if rows.count() == 0:
+            # Let React paint the fetched rows before trusting the empty state.
+            page.evaluate(_NEXT_PAINT_JS)
     except Exception:  # noqa: BLE001
         pass
 

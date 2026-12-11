@@ -1261,9 +1261,17 @@ class _ClockPage:
         return _ClockLocator(self, ("rows",))
 
     def evaluate(self, script):
-        if "requestAnimationFrame" in script:
-            return None
-        return self.at(self.model_loaded_at_ms)
+        return None
+
+    def wait_for_function(self, script, timeout=None):
+        self.timeouts.append(timeout)
+        events = [t for t in (self.rows_at_ms, self.model_loaded_at_ms) if t is not None]
+        when = min(events, default=None)
+        if when is not None and when <= self.elapsed_ms + timeout:
+            self.elapsed_ms = max(self.elapsed_ms, when)
+            return
+        self.elapsed_ms += timeout
+        raise RuntimeError("timed out")
 
     def wait_for_load_state(self, state, timeout=None):
         if state == "networkidle":
@@ -1339,3 +1347,12 @@ def test_wait_for_session_list_never_passes_a_zero_timeout(monkeypatch):
 
     assert page.timeouts
     assert all(timeout > 0 for timeout in page.timeouts)
+
+
+def test_wait_for_session_list_stops_when_the_model_lands_with_no_sessions():
+    """Empty message at 100 ms, model fetch done at 200 ms, no rows: no 15 s wait."""
+    from vip.workbench_ui import _wait_for_session_list
+
+    page = _ClockPage(empty_at_ms=100, model_loaded_at_ms=200)
+    _wait_for_session_list(page)
+    assert page.elapsed_ms < 1_000
