@@ -54,9 +54,7 @@ class TestSanitizeUrl:
 
 class TestKeycloakLogin:
     @pytest.fixture(autouse=True)
-    def _no_temp_stale_code(self, monkeypatch):
-        # TEMP: the stale-first-code hack in vip.idp would bypass the patched get_code.
-        monkeypatch.setattr("vip.idp._TEMP_STALE_USED", True)
+    def _short_otp_result_timeout(self, monkeypatch):
         monkeypatch.setattr("vip.idp._KC_OTP_RESULT_TIMEOUT", 300)
 
     _USER = "input[id='username']"
