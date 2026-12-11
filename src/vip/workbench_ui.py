@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 
 from playwright.sync_api import Page
 
@@ -126,6 +127,12 @@ def _complete_sso_if_needed(page: Page) -> bool:
         return False  # no valid IdP session to complete SSO silently
 
 
+# True once the homepage's initial session-model fetch (``.../model?timestamp=0``) has finished.
+_SESSION_MODEL_LOADED_JS = """() => performance.getEntriesByType('resource').some(
+    e => /\\/model\\?timestamp=0(&|$)/.test(e.name) && e.responseEnd > 0)"""
+_NEXT_PAINT_JS = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+
+
 def _wait_for_session_list(page: Page) -> None:
     """Wait for the client-rendered session table before enumerating rows.
 
@@ -137,11 +144,14 @@ def _wait_for_session_list(page: Page) -> None:
     button, present regardless of session count -- this is the same readiness
     signal ``assert_homepage_loaded`` uses), then for the first session-row
     checkbox *or* the empty-state message, so an account with no sessions
-    returns at once instead of waiting out the timeout.  The empty message is
-    confirmed by letting the network go idle and re-counting the rows, in case
-    it shows before the list arrives.  If neither appears within the window,
-    return quietly and let the caller enumerate zero.  Best-effort: never raises.
+    returns at once instead of waiting out the timeout.  The empty message only
+    counts once the page's initial session-model fetch has finished (the
+    homepage long-polls, so the network never goes idle); if that cannot be
+    confirmed, keep waiting for rows until the time budget runs out.  If
+    nothing appears, return quietly and let the caller enumerate zero.
+    Best-effort: never raises.
     """
+    started = time.monotonic()
     try:
         page.locator(Homepage.NEW_SESSION_BUTTON).first.wait_for(
             state="visible", timeout=TIMEOUT_PAGE_LOAD
@@ -153,20 +163,14 @@ def _wait_for_session_list(page: Page) -> None:
         rows.or_(page.locator(Homepage.SESSION_LIST_EMPTY)).first.wait_for(
             state="visible", timeout=TIMEOUT_PAGE_LOAD
         )
-        _now = lambda: page.evaluate("performance.now()")  # TEMP-DEBUG
-        _t_empty = _now()  # TEMP-DEBUG
-        import time as _t  # TEMP-DEBUG
-        _s = _t.monotonic()  # TEMP-DEBUG
-        try:  # TEMP-DEBUG
-            page.wait_for_load_state("networkidle", timeout=15000)
-            _idle = "settled"
-        except Exception:
-            _idle = "TIMEOUT"
-        _ents = page.evaluate("() => performance.getEntriesByType('resource').filter(e => ['fetch','xmlhttprequest'].includes(e.initiatorType)).map(e => [e.name.replace(location.origin,''), Math.round(e.startTime), Math.round(e.responseEnd)])")
-        logger.warning("NETIDLE empty_at=%.0f idle=%s after=%.1fs rows_now=%s fetches=%s", _t_empty, _idle, _t.monotonic() - _s, rows.count(), _ents)  # TEMP-DEBUG
-        if rows.count() == 0:
-            page.wait_for_load_state("networkidle", timeout=TIMEOUT_DIALOG_PROBE)
-            rows.first.wait_for(state="visible", timeout=TIMEOUT_DIALOG_PROBE)
+        if rows.count() > 0:
+            return
+        if page.evaluate(_SESSION_MODEL_LOADED_JS):
+            # Let React paint the fetched rows before trusting the empty state.
+            page.evaluate(_NEXT_PAINT_JS)
+            return
+        remaining = TIMEOUT_PAGE_LOAD - int((time.monotonic() - started) * 1000)
+        rows.first.wait_for(state="visible", timeout=max(remaining, 0))
     except Exception:  # noqa: BLE001
         pass
 

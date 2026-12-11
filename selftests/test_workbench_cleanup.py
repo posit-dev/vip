@@ -1226,74 +1226,95 @@ def test_token_sweep_targets_this_workers_own_account(monkeypatch):
 class _ClockPage:
     """Homepage double with a virtual clock: a wait on something absent costs its timeout.
 
-    *rows* is the number of session checkboxes painted, *empty_shown* whether the
-    empty-state message is up, and *rows_after_idle* how many rows appear once the
-    network goes idle (a list that arrives after the empty message).
+    *rows_at_ms* is when the session checkboxes paint (None = never), *empty_at_ms* when the
+    empty-state message shows, and *model_loaded_at_ms* when the initial session-model
+    fetch finishes (None = the page never reports it).  The network never goes idle,
+    like the real homepage's long poll.
     """
 
-    def __init__(self, *, rows=0, empty_shown=False, rows_after_idle=0):
-        self.rows = rows
-        self.empty_shown = empty_shown
-        self.rows_after_idle = rows_after_idle
+    def __init__(self, *, rows_at_ms=None, empty_at_ms=None, model_loaded_at_ms=None, n_rows=1):
+        self.rows_at_ms = rows_at_ms
+        self.empty_at_ms = empty_at_ms
+        self.model_loaded_at_ms = model_loaded_at_ms
+        self.n_rows = n_rows
         self.elapsed_ms = 0
 
-    def _visible(self, kind):
-        if kind == "button":
-            return True
-        if kind == "rows":
-            return self.rows > 0
-        if kind == "empty":
-            return self.empty_shown
-        return self._visible("rows") or self._visible("empty")
+    def at(self, when_ms):
+        return when_ms is not None and when_ms <= self.elapsed_ms
+
+    def next_event_ms(self, kinds):
+        times = {
+            "rows": self.rows_at_ms,
+            "empty": self.empty_at_ms,
+            "button": 0,
+        }
+        return min((times[k] for k in kinds if times[k] is not None), default=None)
 
     def locator(self, selector):
         from vip.clients.workbench_pages import Homepage
 
         if selector == Homepage.NEW_SESSION_BUTTON:
-            return _ClockLocator(self, "button")
+            return _ClockLocator(self, ("button",))
         if selector == Homepage.SESSION_LIST_EMPTY:
-            return _ClockLocator(self, "empty")
-        return _ClockLocator(self, "rows")
+            return _ClockLocator(self, ("empty",))
+        return _ClockLocator(self, ("rows",))
+
+    def evaluate(self, script):
+        if "requestAnimationFrame" in script:
+            return None
+        return self.at(self.model_loaded_at_ms)
 
     def wait_for_load_state(self, state, timeout=None):
-        self.rows = max(self.rows, self.rows_after_idle)
+        if state == "networkidle":
+            self.elapsed_ms += timeout
+            raise RuntimeError("never idle")
 
 
 class _ClockLocator:
-    def __init__(self, page, kind):
+    def __init__(self, page, kinds):
         self._page = page
-        self._kind = kind
+        self._kinds = kinds
 
     @property
     def first(self):
         return self
 
     def or_(self, other):
-        return _ClockLocator(self._page, "either")
+        return _ClockLocator(self._page, self._kinds + other._kinds)
 
     def count(self):
-        return self._page.rows if self._kind == "rows" else 0
+        return (
+            self._page.n_rows
+            if self._kinds == ("rows",) and self._page.at(self._page.rows_at_ms)
+            else 0
+        )
 
     def wait_for(self, *, state=None, timeout=None):
-        if not self._page._visible(self._kind):
-            self._page.elapsed_ms += timeout
-            raise RuntimeError("timed out")
+        page = self._page
+        when = page.next_event_ms(self._kinds)
+        if when is not None and when <= page.elapsed_ms + timeout:
+            page.elapsed_ms = max(page.elapsed_ms, when)
+            return
+        page.elapsed_ms += timeout
+        raise RuntimeError("timed out")
 
 
 def test_wait_for_session_list_returns_at_once_on_an_empty_homepage():
     from vip.workbench_ui import _wait_for_session_list
 
-    page = _ClockPage(empty_shown=True)
+    page = _ClockPage(empty_at_ms=100, model_loaded_at_ms=50)
     _wait_for_session_list(page)
     assert page.elapsed_ms < 5_000
 
 
-def test_wait_for_session_list_sees_rows_that_arrive_after_the_empty_message():
+def test_wait_for_session_list_sees_rows_that_arrive_long_after_the_empty_message():
+    """The empty message can show before a slow session fetch lands (>1 s later)."""
     from vip.workbench_ui import _wait_for_session_list
 
-    page = _ClockPage(empty_shown=True, rows_after_idle=2)
+    page = _ClockPage(empty_at_ms=100, rows_at_ms=4_000, model_loaded_at_ms=None)
     _wait_for_session_list(page)
-    assert page.rows == 2
+    assert page.at(page.rows_at_ms)
+    assert page.elapsed_ms >= 4_000
 
 
 def test_wait_for_session_list_still_waits_when_nothing_has_rendered():
