@@ -134,6 +134,29 @@ jobs:
         run: |
           echo "127.0.0.1 keycloak.vip.test connect.vip.test workbench.vip.test" | sudo tee -a /etc/hosts
 
+      # Build the service images with the GHA layer cache, one scope per
+      # image (and per Workbench version) so matrix legs never clobber each
+      # other. The default `docker` driver can't export to the GHA cache
+      # backend, hence the buildx builder.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Build mock-IdP stack images
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          PWB_VERSION: ${{ matrix.workbench-version }}
+          PCT_VERSION: ${{ needs.connect-version.outputs.latest }}
+        with:
+          source: .
+          files: compose.mock-idp.yml
+          load: true
+          targets: connect,workbench
+          set: |
+            connect.cache-from=type=gha,scope=mock-idp-connect
+            connect.cache-to=type=gha,mode=max,scope=mock-idp-connect
+            workbench.cache-from=type=gha,scope=mock-idp-workbench-${{ matrix.workbench-version }}
+            workbench.cache-to=type=gha,mode=max,scope=mock-idp-workbench-${{ matrix.workbench-version }}
+
       # PWB_VERSION is the short release-version tag baked into the Compose
       # build from ghcr.io/posit-dev/workbench.
       - name: Start mock-IdP stack (Keycloak + Connect + Workbench)
@@ -142,13 +165,7 @@ jobs:
           PWB_LICENSE: ${{ secrets.WORKBENCH_LICENSE }}
           PWB_VERSION: ${{ matrix.workbench-version }}
           PCT_VERSION: ${{ needs.connect-version.outputs.latest }}
-        run: docker compose -f compose.mock-idp.yml up -d --build --wait
-
-      # The default `docker` driver can't export to the GHA cache backend
-      # (`type=gha` requires a buildx builder) -- see docker.yml for the same
-      # pairing.
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        run: docker compose -f compose.mock-idp.yml up -d --no-build --wait
 
       - name: Build VIP runner image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
@@ -156,8 +173,8 @@ jobs:
           context: .
           load: true
           tags: vip-mock-idp-runner:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=mock-idp-runner
+          cache-to: type=gha,mode=max,scope=mock-idp-runner
 
       # Bind-mounted into the runner container so its JSON/JUnit output lands
       # on the workflow runner's filesystem for the upload-artifact step
@@ -304,7 +321,32 @@ jobs:
         run: |
           echo "127.0.0.1 keycloak.vip.test connect.vip.test workbench.vip.test workbench-saml.vip.test" | sudo tee -a /etc/hosts
 
-      # `--profile saml` additionally builds and starts `workbench-saml`
+      # Build the service images with the GHA layer cache, one scope per
+      # image (and per Workbench version) so matrix legs never clobber each
+      # other. The default `docker` driver can't export to the GHA cache
+      # backend, hence the buildx builder.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Build mock-IdP stack images
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          PWB_VERSION: ${{ needs.set-matrix.outputs.latest }}
+          PCT_VERSION: ${{ needs.connect-version.outputs.latest }}
+        with:
+          source: .
+          files: compose.mock-idp.yml
+          load: true
+          targets: connect,workbench,workbench-saml
+          set: |
+            connect.cache-from=type=gha,scope=mock-idp-connect
+            connect.cache-to=type=gha,mode=max,scope=mock-idp-connect
+            workbench.cache-from=type=gha,scope=mock-idp-workbench-${{ needs.set-matrix.outputs.latest }}
+            workbench.cache-to=type=gha,mode=max,scope=mock-idp-workbench-${{ needs.set-matrix.outputs.latest }}
+            workbench-saml.cache-from=type=gha,scope=mock-idp-workbench-saml-${{ needs.set-matrix.outputs.latest }}
+            workbench-saml.cache-to=type=gha,mode=max,scope=mock-idp-workbench-saml-${{ needs.set-matrix.outputs.latest }}
+
+      # `--profile saml` additionally starts `workbench-saml`
       # (see compose.mock-idp.yml); the OIDC `workbench` service and
       # everything else in the stack come up exactly as they do in the
       # headless-auth job above.
@@ -318,10 +360,7 @@ jobs:
           PWB_LICENSE: ${{ secrets.WORKBENCH_LICENSE }}
           PWB_VERSION: ${{ needs.set-matrix.outputs.latest }}
           PCT_VERSION: ${{ needs.connect-version.outputs.latest }}
-        run: docker compose -f compose.mock-idp.yml --profile saml up -d --build --wait
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        run: docker compose -f compose.mock-idp.yml --profile saml up -d --no-build --wait
 
       - name: Build VIP runner image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
@@ -329,8 +368,8 @@ jobs:
           context: .
           load: true
           tags: vip-mock-idp-runner:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=mock-idp-runner
+          cache-to: type=gha,mode=max,scope=mock-idp-runner
 
       - name: Create output directory for test results
         run: mkdir -m 777 -p mock-idp-out
