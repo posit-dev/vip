@@ -290,9 +290,12 @@ def _fill_okta_login(page: Page, username: str, password: str) -> None:
     candidates = page.locator(totp_selectors[0])
     for sel in totp_selectors[1:]:
         candidates = candidates.or_(page.locator(sel))
-    totp_field: Locator | None = candidates.first
+    # Filter to visible matches first: a bare .first is the first DOM match, which
+    # could be a hidden input that precedes the real one.
+    visible_candidate = candidates.filter(visible=True).first
+    totp_field: Locator | None = visible_candidate
     try:
-        candidates.first.wait_for(state="visible", timeout=_MFA_DETECT_TIMEOUT)
+        visible_candidate.wait_for(state="visible", timeout=_MFA_DETECT_TIMEOUT)
     except PlaywrightTimeout:
         totp_field = None
 

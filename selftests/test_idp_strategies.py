@@ -177,6 +177,7 @@ class TestOktaLogin:
         passcode = _loc(count=1, visible=False)
         # The TOTP wait chains the candidate selectors with .or_(); collapse it onto one mock.
         passcode.or_.return_value = passcode
+        passcode.filter.return_value = passcode
         submit = _loc(count=1, visible=True, text="Next")
         page = _Page(
             {
@@ -225,6 +226,7 @@ class TestOktaLogin:
     def test_totp_challenge_fills_code_and_submits(self):
         passcode = _loc(count=1, visible=True)
         passcode.or_.return_value = passcode
+        passcode.filter.return_value = passcode
         page = self._page(url_after_password=self._MFA_URL, extra={self._PASSCODE: passcode})
 
         with patch("vip.idp.totp.get_code", return_value="135790"):
@@ -237,6 +239,63 @@ class TestOktaLogin:
         passcode.first.fill.assert_called_once_with("135790")
         # identifier, password and TOTP submissions
         assert page.locators[self._SUBMIT].first.click.call_count == 3
+
+    def test_totp_wait_skips_an_earlier_hidden_candidate(self):
+        """.first on an or_() chain is the first DOM match; only a visible one may win."""
+        chosen: list[str] = []
+
+        class _Dom:
+            """Locator stand-in over (name, visible) matches in DOM order."""
+
+            def __init__(self, matches):
+                self.matches = matches
+                self._other = _loc(count=1, visible=True)
+
+            def __getattr__(self, name):  # password-step calls on the same selector
+                return getattr(self._other, name)
+
+            def or_(self, other):
+                return _Dom(self.matches + other.matches)
+
+            def filter(self, *, visible):
+                return _Dom([m for m in self.matches if m[1] == visible])
+
+            @property
+            def first(self):
+                return self
+
+            def wait_for(self, *, state="visible", timeout=None):
+                if not self.matches:
+                    raise PlaywrightTimeout("none visible")
+
+            def clear(self):
+                chosen.append(self.matches[0][0])
+
+            def fill(self, _code):
+                pass
+
+        dom = {
+            "input[name='credentials.passcode']": _Dom([("hidden-passcode", False)]),
+            "input[name='credentials.totp']": _Dom([("visible-totp", True)]),
+        }
+        empty = (
+            "input[autocomplete='one-time-code']",
+            "input[data-se='credentials.passcode']",
+        )
+        page = self._page(url_after_password=self._MFA_URL)
+        base = page.mock.locator.side_effect
+
+        def locate(sel):
+            if sel in dom:
+                return dom[sel]
+            return _Dom([]) if sel in empty else base(sel)
+
+        page.mock.locator.side_effect = locate
+
+        with patch("vip.idp.totp.get_code", return_value="135790"):
+            _fill_okta_login(page.mock, "alice", "s3cret")
+
+        assert chosen == ["visible-totp"]
 
     def test_push_fallback_waits_for_enter_and_challenge_to_clear(self, capsys):
         # MFA URL but no TOTP input ever appears: the strategy asks for a push approval.
