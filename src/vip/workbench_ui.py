@@ -170,7 +170,9 @@ def _wait_for_session_list(page: Page) -> None:
             page.evaluate(_NEXT_PAINT_JS)
             return
         remaining = TIMEOUT_PAGE_LOAD - int((time.monotonic() - started) * 1000)
-        rows.first.wait_for(state="visible", timeout=max(remaining, 0))
+        # Playwright reads timeout=0 as "no timeout", so a spent budget skips the wait.
+        if remaining > 0:
+            rows.first.wait_for(state="visible", timeout=remaining)
     except Exception:  # noqa: BLE001
         pass
 

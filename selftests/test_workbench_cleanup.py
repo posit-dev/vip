@@ -1238,6 +1238,7 @@ class _ClockPage:
         self.model_loaded_at_ms = model_loaded_at_ms
         self.n_rows = n_rows
         self.elapsed_ms = 0
+        self.timeouts = []
 
     def at(self, when_ms):
         return when_ms is not None and when_ms <= self.elapsed_ms
@@ -1291,6 +1292,7 @@ class _ClockLocator:
 
     def wait_for(self, *, state=None, timeout=None):
         page = self._page
+        page.timeouts.append(timeout)
         when = page.next_event_ms(self._kinds)
         if when is not None and when <= page.elapsed_ms + timeout:
             page.elapsed_ms = max(page.elapsed_ms, when)
@@ -1323,3 +1325,17 @@ def test_wait_for_session_list_still_waits_when_nothing_has_rendered():
     page = _ClockPage()
     _wait_for_session_list(page)  # must not raise
     assert page.elapsed_ms >= 15_000
+
+
+def test_wait_for_session_list_never_passes_a_zero_timeout(monkeypatch):
+    """Playwright treats timeout=0 as no timeout, so a spent budget must skip the wait."""
+    import vip.workbench_ui as wbui
+
+    ticks = iter([0.0, 60.0, 60.0, 60.0])
+    monkeypatch.setattr(wbui.time, "monotonic", lambda: next(ticks))
+    page = _ClockPage(empty_at_ms=100, model_loaded_at_ms=None)
+
+    wbui._wait_for_session_list(page)
+
+    assert page.timeouts
+    assert all(timeout > 0 for timeout in page.timeouts)
