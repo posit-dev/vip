@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable
 from urllib.parse import urlparse
 
+import pyotp
 from playwright.sync_api import Error, Locator, Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
@@ -89,7 +90,7 @@ def _fill_keycloak_login(page: Page, username: str, password: str) -> None:
         return
 
     debug(">>> Keycloak: obtaining TOTP code ...")
-    code = totp.get_code(">>> Enter your verification code: ")
+    code = _temp_stale_code() or totp.get_code(">>> Enter your verification code: ")
     otp_field.fill(code)
     page.locator(_KC_SUBMIT).click()
     debug(">>> Keycloak: TOTP code submitted.")
@@ -99,12 +100,27 @@ def _fill_keycloak_login(page: Page, username: str, password: str) -> None:
     # rejected. A generated code can be replaced by the next window's; a typed one cannot.
     if not os.environ.get(totp.ENV_VAR, "").strip() or not _keycloak_rejected_otp(page, otp_field):
         return
+    debug(">>> Keycloak: OTP rejected, retrying with next window code")
     wait_s = totp.seconds_until_next_window() + 1
     debug(f">>> Keycloak: TOTP code rejected; retrying with the next code in {wait_s:.0f}s.")
     page.wait_for_timeout(int(wait_s * 1000))
     otp_field.fill(totp.get_code())
     page.locator(_KC_SUBMIT).click()
     debug(">>> Keycloak: TOTP code resubmitted.")
+
+
+# TEMP (revert before merge): the first generated code in a process is 90 s stale.
+_TEMP_STALE_USED = False
+
+
+def _temp_stale_code() -> str | None:
+    global _TEMP_STALE_USED
+    secret = os.environ.get(totp.ENV_VAR, "").strip()
+    if _TEMP_STALE_USED or not secret:
+        return None
+    _TEMP_STALE_USED = True
+    debug(">>> Keycloak: TEMP stale code submitted")
+    return pyotp.TOTP(secret).at(time.time() - 90)
 
 
 def _keycloak_rejected_otp(page: Page, otp_field: Locator) -> bool:

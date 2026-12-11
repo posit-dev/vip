@@ -53,6 +53,11 @@ class TestSanitizeUrl:
 
 
 class TestKeycloakLogin:
+    @pytest.fixture(autouse=True)
+    def _no_temp_stale_code(self, monkeypatch):
+        # TEMP: the stale-first-code hack in vip.idp would bypass the patched get_code.
+        monkeypatch.setattr("vip.idp._TEMP_STALE_USED", True)
+
     _USER = "input[id='username']"
     _PASS = "input[id='password']"
     _SUBMIT = "button[id='kc-login']"
