@@ -341,7 +341,6 @@ jobs:
           uv run pytest $files \
             -v -rs -n "${WORKERS}" \
             --durations=20 \
-            -o log_cli=true --log-cli-level=WARNING \
             --vip-config=vip.toml \
             --junitxml=smoke-results.xml
         env:
