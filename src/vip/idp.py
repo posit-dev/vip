@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable
 from urllib.parse import urlparse
 
-from playwright.sync_api import Error, Page
+from playwright.sync_api import Error, Locator, Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from vip import totp
@@ -287,17 +287,17 @@ def _fill_okta_login(page: Page, username: str, password: str) -> None:
         "input[autocomplete='one-time-code']",
         "input[data-se='credentials.passcode']",
     )
-    totp_field = None
-    deadline_totp = time.monotonic() + _MFA_DETECT_TIMEOUT / 1000
-    while time.monotonic() < deadline_totp:
-        for sel in totp_selectors:
-            loc = page.locator(sel)
-            if loc.count() > 0 and loc.first.is_visible():
-                totp_field = loc.first
-                break
-        if totp_field:
-            break
-        page.wait_for_timeout(500)
+    candidates = page.locator(totp_selectors[0])
+    for sel in totp_selectors[1:]:
+        candidates = candidates.or_(page.locator(sel))
+    # Filter to visible matches first: a bare .first is the first DOM match, which
+    # could be a hidden input that precedes the real one.
+    visible_candidate = candidates.filter(visible=True).first
+    totp_field: Locator | None = visible_candidate
+    try:
+        visible_candidate.wait_for(state="visible", timeout=_MFA_DETECT_TIMEOUT)
+    except PlaywrightTimeout:
+        totp_field = None
 
     if totp_field:
         debug(">>> Okta: TOTP input detected.")
