@@ -25,8 +25,12 @@ _KC_USERNAME = "input[id='username']"
 _KC_PASSWORD = "input[id='password']"
 _KC_SUBMIT = "button[id='kc-login']"
 _KC_OTP = "input[id='otp']"
-# Keycloak re-renders the OTP form with one of these when it rejects a code.
-_KC_OTP_ERROR = "#input-error-otp-code, #input-error, .alert-error"
+# Keycloak re-renders the OTP form when it rejects a code. keycloak.v2's field.ftl gives the
+# field error id="input-error-<name>" and marks the input aria-invalid; template.ftl renders a
+# page-level error as .kc-feedback-text. Selectors checked against Keycloak 26.5.
+_KC_OTP_ERROR = "#input-error-otp, input[id='otp'][aria-invalid='true'], .kc-feedback-text"
+# Keycloak serves every authentication step, the OTP form included, from this path.
+_KC_AUTHENTICATE_PATH = "/login-actions/authenticate"
 
 # Okta selectors.
 _OKTA_IDENTIFIER = "input[name='identifier']"
@@ -106,8 +110,9 @@ def _fill_keycloak_login(page: Page, username: str, password: str) -> None:
 def _keycloak_rejected_otp(page: Page, otp_field: Locator) -> bool:
     """Return True if Keycloak shows an OTP error after the code was submitted.
 
-    Returns False as soon as the OTP form is gone (the login moved on) or no error
-    appears within _KC_OTP_RESULT_TIMEOUT.
+    Returns False as soon as the OTP form is gone (the login moved on). If neither an error
+    nor a navigation shows up within _KC_OTP_RESULT_TIMEOUT, an OTP form still on Keycloak's
+    authenticate page counts as rejected, so a theme change cannot hide a rejection.
     """
     error = page.locator(_KC_OTP_ERROR).first
     deadline = time.monotonic() + _KC_OTP_RESULT_TIMEOUT / 1000
@@ -121,7 +126,10 @@ def _keycloak_rejected_otp(page: Page, otp_field: Locator) -> bool:
             # The page navigated while we were looking: the code was accepted.
             return False
         page.wait_for_timeout(250)
-    return False
+    try:
+        return _KC_AUTHENTICATE_PATH in page.url and otp_field.is_visible()
+    except Error:
+        return False
 
 
 def _select_totp_authenticator(page: Page) -> None:

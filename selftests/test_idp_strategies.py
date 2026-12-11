@@ -92,7 +92,8 @@ class TestKeycloakLogin:
         page.locators[self._OTP].fill.assert_called_once_with("246810")
         assert page.locators[self._SUBMIT].click.call_count == 2
 
-    _ERROR = "#input-error-otp-code, #input-error, .alert-error"
+    _ERROR = "#input-error-otp, input[id='otp'][aria-invalid='true'], .kc-feedback-text"
+    _AUTH_URL = "https://keycloak.example.com/realms/vip/login-actions/authenticate?x=1"
     _SEED = "JBSWY3DPEHPK3PXPJBSWY3D"
 
     def _rejecting_page(self, *, rejections: int):
@@ -131,6 +132,35 @@ class TestKeycloakLogin:
             _fill_keycloak_login(page.mock, "alice", "s3cret")
 
         assert page.locators[self._OTP].fill.call_count == 2
+
+    def test_still_on_otp_form_without_an_error_element_is_a_rejection(self, monkeypatch):
+        monkeypatch.setenv("VIP_TEST_TOTP_SECRET", self._SEED)
+        page = self._page(mfa=True)
+        page.locators[self._OTP].is_visible.return_value = True
+        page.mock.url = self._AUTH_URL
+
+        with (
+            patch("vip.idp._KC_OTP_RESULT_TIMEOUT", 600),
+            patch("vip.idp.totp.get_code", side_effect=["111111", "222222"]),
+        ):
+            _fill_keycloak_login(page.mock, "alice", "s3cret")
+
+        fills = [c.args for c in page.locators[self._OTP].fill.call_args_list]
+        assert fills == [("111111",), ("222222",)]
+
+    def test_otp_form_on_another_url_is_not_a_rejection(self, monkeypatch):
+        monkeypatch.setenv("VIP_TEST_TOTP_SECRET", self._SEED)
+        page = self._page(mfa=True)
+        page.locators[self._OTP].is_visible.return_value = True
+        page.mock.url = "https://idp.example.com/somewhere-else"
+
+        with (
+            patch("vip.idp._KC_OTP_RESULT_TIMEOUT", 600),
+            patch("vip.idp.totp.get_code", return_value="111111"),
+        ):
+            _fill_keycloak_login(page.mock, "alice", "s3cret")
+
+        assert page.locators[self._OTP].fill.call_count == 1
 
     def test_accepted_code_is_not_resubmitted(self, monkeypatch):
         monkeypatch.setenv("VIP_TEST_TOTP_SECRET", self._SEED)
