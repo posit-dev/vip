@@ -2,10 +2,22 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 
 from vip.auth import AuthConfigError
-from vip.totp import ENV_VAR, validate_secret
+from vip.totp import ENV_VAR, seconds_until_next_window, validate_secret
+
+
+class TestSecondsUntilNextWindow:
+    def test_counts_down_to_the_next_30s_boundary(self):
+        with patch("vip.totp.time.time", return_value=1005.0):
+            assert seconds_until_next_window() == pytest.approx(15.0)
+
+    def test_a_fresh_window_has_the_full_period_left(self):
+        with patch("vip.totp.time.time", return_value=990.0):
+            assert seconds_until_next_window() == pytest.approx(30.0)
 
 
 class TestValidateSecret:
