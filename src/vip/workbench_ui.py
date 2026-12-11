@@ -186,6 +186,13 @@ def quit_vip_sessions_via_ui(
         _s = _t.monotonic()
         _wait_for_session_list(page)
         logger.warning("TIMING wait_for_session_list=%.1fs", _t.monotonic() - _s)  # TEMP-DEBUG
+        try:  # TEMP-DEBUG
+            _n = page.locator("[aria-label^='select ']").count()
+            _txt = page.locator("body").inner_text()[:600]
+            _html = page.evaluate("() => (document.querySelector('main') || document.body).innerHTML.slice(0, 2500)")
+            logger.warning("DOM checkboxes=%s text=%r html=%r", _n, _txt, _html)
+        except Exception as _e:
+            logger.warning("DOM dump failed %s", _e)
         for _ in range(max_iterations):
             checkboxes = page.locator("[aria-label^='select ']")
             labels = [
