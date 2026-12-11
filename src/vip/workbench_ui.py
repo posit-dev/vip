@@ -153,6 +153,17 @@ def _wait_for_session_list(page: Page) -> None:
         rows.or_(page.locator(Homepage.SESSION_LIST_EMPTY)).first.wait_for(
             state="visible", timeout=TIMEOUT_PAGE_LOAD
         )
+        _now = lambda: page.evaluate("performance.now()")  # TEMP-DEBUG
+        _t_empty = _now()  # TEMP-DEBUG
+        import time as _t  # TEMP-DEBUG
+        _s = _t.monotonic()  # TEMP-DEBUG
+        try:  # TEMP-DEBUG
+            page.wait_for_load_state("networkidle", timeout=15000)
+            _idle = "settled"
+        except Exception:
+            _idle = "TIMEOUT"
+        _ents = page.evaluate("() => performance.getEntriesByType('resource').filter(e => ['fetch','xmlhttprequest'].includes(e.initiatorType)).map(e => [e.name.replace(location.origin,''), Math.round(e.startTime), Math.round(e.responseEnd)])")
+        logger.warning("NETIDLE empty_at=%.0f idle=%s after=%.1fs rows_now=%s fetches=%s", _t_empty, _idle, _t.monotonic() - _s, rows.count(), _ents)  # TEMP-DEBUG
         if rows.count() == 0:
             page.wait_for_load_state("networkidle", timeout=TIMEOUT_DIALOG_PROBE)
             rows.first.wait_for(state="visible", timeout=TIMEOUT_DIALOG_PROBE)
