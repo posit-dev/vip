@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 
 import pytest
@@ -11,6 +10,7 @@ from pytest_bdd import given, scenario, then, when
 
 from vip import attest
 from vip.clients.workbench_pages import Homepage, NewSessionDialog
+from vip_tests.helpers import _extract_host_port
 from vip_tests.workbench.conftest import (
     TIMEOUT_DIALOG,
     TIMEOUT_IDE_LOAD,
@@ -20,7 +20,8 @@ from vip_tests.workbench.conftest import (
     unique_session_name,
     workbench_login,
 )
-from vip_tests.workbench.pages import ConsolePaneSelectors, RStudioSession
+from vip_tests.workbench.exec import rstudio_eval
+from vip_tests.workbench.pages import RStudioSession
 
 pytestmark = pytest.mark.order(60)
 
@@ -29,10 +30,9 @@ _FILENAME = Path(__file__).name
 # Types that support an HTTP connectivity check via base R
 _HTTP_TYPES = {"http", "api"}
 
-# Time (ms) to wait for the R console input to become visible after IDE load
-_TIMEOUT_CONSOLE_READY = 30_000
-# Time (ms) to wait for R command output to appear after pressing Enter
-_TIMEOUT_R_OUTPUT = 15_000
+# Time (ms) for one connectivity probe to finish in the R console; the TCP probe
+# itself gives up after 10 s.
+_TIMEOUT_R_OUTPUT = 30_000
 
 
 @scenario("test_data_sources.feature", "External data sources are reachable from Workbench")
@@ -73,31 +73,6 @@ def _start_session(page: Page, session_name: str) -> None:
     page.locator(NewSessionDialog.LAUNCH_BUTTON).click(timeout=TIMEOUT_QUICK)
 
 
-def _execute_r_command(page: Page, command: str) -> str:
-    """Type an R command into the RStudio console and return the output pane text."""
-    console_input = page.locator(ConsolePaneSelectors.INPUT)
-    expect(console_input).to_be_visible(timeout=_TIMEOUT_CONSOLE_READY)
-
-    # The console input is an Ace editor <div>, not a real <input>/<textarea>,
-    # so Locator.fill() raises "Element is not an <input>...". Select-all +
-    # delete to clear any leftover text (this helper runs once per data source
-    # in a loop), then type real keystrokes into the focused hidden Ace textarea
-    # (matches test_packages.py). Use ControlOrMeta so select-all maps to Cmd+A
-    # on macOS, where Ctrl+A is "go to line start" and would not clear the input.
-    console_input.click()
-    page.keyboard.press("ControlOrMeta+a")
-    page.keyboard.press("Backspace")
-    console_input.type(command)
-    console_input.press("Enter")
-
-    # Brief pause to let R evaluate before reading the output pane
-    time.sleep(1)
-
-    output_el = page.locator(ConsolePaneSelectors.OUTPUT_ELEMENT)
-    expect(output_el).to_be_visible(timeout=_TIMEOUT_R_OUTPUT)
-    return output_el.inner_text()
-
-
 def _check_http_source_in_r(page: Page, url: str) -> tuple[bool, str | None]:
     """Use base R to attempt an HTTP GET from within a Workbench session.
 
@@ -112,7 +87,7 @@ def _check_http_source_in_r(page: Page, url: str) -> tuple[bool, str | None]:
         "  cat('VIP_HTTP_OK\\n')"
         "}, error=function(e) cat('VIP_HTTP_ERR:', conditionMessage(e), '\\n'))"
     )
-    output = _execute_r_command(page, r_code)
+    output = rstudio_eval(page, r_code, timeout=_TIMEOUT_R_OUTPUT)
     if "VIP_HTTP_OK" in output:
         return True, None
     # Extract error message after the sentinel, if present
@@ -120,6 +95,29 @@ def _check_http_source_in_r(page: Page, url: str) -> tuple[bool, str | None]:
         if "VIP_HTTP_ERR:" in line:
             return False, line.split("VIP_HTTP_ERR:", 1)[-1].strip()
     return False, "No response from R console"
+
+
+def _check_tcp_source_in_r(page: Page, host: str, port: int) -> tuple[bool, str | None]:
+    """Open a TCP connection to *host*:*port* from within a Workbench session.
+
+    Base R's socketConnection needs no packages, so this proves the session's
+    network path to a database without its driver.
+    """
+    r_code = (
+        "tryCatch({"
+        f"  con <- socketConnection(host='{host}', port={port}, open='r+', timeout=10);"
+        "  close(con);"
+        "  cat('VIP_TCP_OK\\n')"
+        "}, error=function(e) cat('VIP_TCP_ERR:', conditionMessage(e), '\\n'))"
+    )
+    output = rstudio_eval(page, r_code, timeout=_TIMEOUT_R_OUTPUT)
+    if "VIP_TCP_OK" in output:
+        return True, None
+    for line in output.splitlines():
+        if "VIP_TCP_ERR:" in line:
+            reason = line.split("VIP_TCP_ERR:", 1)[-1].strip()
+            return False, f"TCP connect to {host}:{port} failed: {reason}"
+    return False, f"TCP connect to {host}:{port}: no response from R console"
 
 
 @when("I verify data source connectivity", target_fixture="ds_results")
@@ -162,13 +160,14 @@ def verify_connectivity(
         result: dict = {"name": ds.name, "type": ds.type, "ok": False, "error": None}
 
         if ds.type not in _HTTP_TYPES:
-            # Non-HTTP data sources require DB drivers not available in every R session;
-            # mark as individually skipped rather than failing or skipping the whole test.
-            result["ok"] = True
-            result["error"] = (
-                f"Skipped: connectivity check for type {ds.type!r} requires DB drivers "
-                "not mandated by VIP. Verify manually."
-            )
+            # No DB drivers are assumed in the session, so open a TCP connection to
+            # the server's host and port from inside it instead.
+            host_port = _extract_host_port(ds.connection_string or "", ds.type)
+            if host_port is None:
+                result["unprobed"] = True
+                result["error"] = "Could not parse host:port from the connection string"
+            else:
+                result["ok"], result["error"] = _check_tcp_source_in_r(page, *host_port)
             results.append(result)
             continue
 
@@ -182,5 +181,8 @@ def verify_connectivity(
 
 @then("all data sources are reachable")
 def all_reachable(ds_results):
-    failures = [r for r in ds_results if not r["ok"]]
+    failures = [r for r in ds_results if not r["ok"] and not r.get("unprobed")]
     assert not failures, f"Data source failures: {failures}"
+    unprobed = [r for r in ds_results if r.get("unprobed")]
+    if unprobed:
+        attest.unproven(f"Data sources VIP could not probe from the session: {unprobed}")

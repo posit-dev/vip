@@ -18,13 +18,12 @@ from pathlib import Path
 from typing import NoReturn
 
 import pytest
-from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pytest_bdd import given, scenario, then, when
 
 from vip import attest
-from vip.clients.workbench_pages import Homepage, NewSessionDialog
+from vip.clients.workbench_pages import Homepage, NewSessionDialog, dismiss_new_session_dialog
 from vip.config import VIPConfig
 from vip_tests.workbench.conftest import (
     _IDE_MARKERS,
@@ -223,15 +222,7 @@ def _start_session(page: Page, ide_type: str, session_name: str) -> None:
 
 def _dismiss_dialog_and_skip(page: Page, reason: str) -> NoReturn:
     """Best-effort cancel of the New Session dialog, then pytest.skip."""
-    try:
-        cancel = page.locator(NewSessionDialog.CANCEL_BUTTON)
-        if cancel.count() > 0:
-            try:
-                cancel.click(timeout=TIMEOUT_QUICK)
-            except (PlaywrightTimeoutError, PlaywrightError):
-                pass
-    except (PlaywrightTimeoutError, PlaywrightError):
-        pass
+    dismiss_new_session_dialog(page)
     attest.not_applicable(reason)
 
 

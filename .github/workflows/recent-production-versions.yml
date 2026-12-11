@@ -75,6 +75,36 @@ jobs:
             exit 1
           fi
 
+          # A tag can exist without a linux/amd64 image, and then the smoke job dies
+          # at `docker pull` with "no matching manifest" before any test runs.
+          # Check each resolved tag here so the failure names the tag instead.
+          accept='application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json'
+          missing=()
+          for version in "${versions[@]}"; do
+            manifest=$(curl --fail --silent --show-error \
+              -H "Authorization: Bearer ${token}" -H "Accept: ${accept}" \
+              "https://ghcr.io/v2/posit-dev/${IMAGE}/manifests/${version}")
+            if jq --exit-status 'has("manifests")' <<< "${manifest}" > /dev/null; then
+              has_amd64=$(jq '[.manifests[].platform | select(.os == "linux" and .architecture == "amd64")] | length > 0' <<< "${manifest}")
+            else
+              # A single-platform image records its platform in the config blob.
+              digest=$(jq --raw-output .config.digest <<< "${manifest}")
+              has_amd64=$(curl --fail --silent --show-error --location \
+                -H "Authorization: Bearer ${token}" \
+                "https://ghcr.io/v2/posit-dev/${IMAGE}/blobs/${digest}" \
+                | jq '.os == "linux" and .architecture == "amd64"')
+            fi
+            if [ "${has_amd64}" != "true" ]; then
+              missing+=("${version}")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            for version in "${missing[@]}"; do
+              echo "::error title=No linux/amd64 image::ghcr.io/posit-dev/${IMAGE}:${version} has no linux/amd64 image, so CI cannot pull it. The tag needs republishing with an amd64 build."
+            done
+            exit 1
+          fi
+
           versions_json=$(printf '%s\n' "${versions[@]}" | jq --raw-input --slurp --compact-output 'split("\n") | map(select(length > 0))')
           if [ "${INCLUDE_PREVIEW}" = "true" ]; then
             versions_json=$(jq --compact-output '. + ["preview"]' <<< "${versions_json}")

@@ -259,6 +259,7 @@ def test_fields_left_out_of_the_summary_that_are_not_secrets_are_pinned():
         "connect.detected_version",
         "workbench.detected_version",
         "package_manager.detected_version",
+        "workbench.git_test.synthesized",
     } == EXCLUDED_FIELDS - SECRET_FIELDS
 
 

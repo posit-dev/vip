@@ -18,6 +18,7 @@ import httpx
 import pytest
 
 from vip_tests.helpers import (
+    _extract_host_port,
     pm_url_in_log_lines,
     pm_url_matches_repo_urls,
     rejected_plaintext_on_tls,
@@ -155,3 +156,16 @@ def test_rejected_plaintext_on_tls_requires_a_400():
     # The signature text alone is not enough: a 200 that happens to contain it
     # still served content over plaintext.
     assert not rejected_plaintext_on_tls(httpx.Response(200, content=_GO_TLS_REJECTION))
+
+
+@pytest.mark.parametrize(
+    ("connection_string", "expected"),
+    [
+        ("postgres://u:p@db.example.com:6543/app", ("db.example.com", 6543)),
+        ("postgres://u@db.example.com/app", ("db.example.com", 5432)),
+        ("postgres://u@[2001:db8::1]:6543/app", ("2001:db8::1", 6543)),
+        ("postgres://u@[::1]/app", ("::1", 5432)),
+    ],
+)
+def test_extract_host_port(connection_string, expected):
+    assert _extract_host_port(connection_string, "postgres") == expected

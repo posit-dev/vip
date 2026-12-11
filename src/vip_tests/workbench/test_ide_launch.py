@@ -16,7 +16,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pytest_bdd import given, scenario, then, when
 
 from vip import attest
-from vip.clients.workbench_pages import Homepage, NewSessionDialog
+from vip.clients.workbench_pages import Homepage, NewSessionDialog, dismiss_new_session_dialog
 from vip_tests.workbench.conftest import (
     TIMEOUT_CLEANUP,
     TIMEOUT_CODE_EXEC,
@@ -210,8 +210,7 @@ def _start_session(page: Page, ide_type: str, session_name: str):
     # within a couple of seconds.  If it doesn't, the tab is present but the
     # IDE is not actually installed/functional on this Workbench instance
     # (the dialog shows an error state without a Launch button).  Skip
-    # gracefully instead of letting the subsequent Launch click time out
-    # for 30s on #modalCancelBtn.
+    # gracefully instead of letting the subsequent Launch click time out.
     launch_btn = page.locator(NewSessionDialog.LAUNCH_BUTTON)
     try:
         launch_btn.wait_for(state="visible", timeout=TIMEOUT_QUICK)
@@ -234,25 +233,8 @@ def _start_session(page: Page, ide_type: str, session_name: str):
 
 
 def _dismiss_dialog_and_skip(page: Page, reason: str) -> NoReturn:
-    """Best-effort cancel of the New Session dialog, then ``attest.not_applicable``.
-
-    Uses a short timeout on the cancel click so a missing or unreachable
-    cancel button does not mask the real skip reason with a 30-second
-    Playwright default-timeout error on ``#modalCancelBtn``.
-
-    Catches both ``PlaywrightTimeoutError`` and the base ``PlaywrightError``
-    (raised for detached/covered elements and other non-actionable states) so
-    that dialog-dismiss failures never mask the intended skip.
-    """
-    try:
-        cancel = page.locator(NewSessionDialog.CANCEL_BUTTON)
-        if cancel.count() > 0:
-            try:
-                cancel.click(timeout=TIMEOUT_QUICK)
-            except (PlaywrightTimeoutError, PlaywrightError):
-                pass
-    except (PlaywrightTimeoutError, PlaywrightError):
-        pass
+    """Best-effort close of the New Session dialog, then ``attest.not_applicable``."""
+    dismiss_new_session_dialog(page)
     attest.not_applicable(reason)
 
 

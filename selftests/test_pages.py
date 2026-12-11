@@ -1,24 +1,25 @@
 """Tests for versioned Workbench page-object resolution.
 
 Covers ``get_homepage`` (versioned page-object factory) and
-``get_new_session_dialog_close_strategy`` (version-keyed behavior strategy
-dict), both in ``vip.clients.workbench_pages``, plus the cross-build
-coverage of the ``RStudioSession`` Workbench Jobs selectors.
+``dismiss_new_session_dialog``, both in ``vip.clients.workbench_pages``, plus
+the cross-build coverage of the ``RStudioSession`` Workbench Jobs selectors.
 """
 
 from __future__ import annotations
 
+import re
 from typing import ClassVar
 
 import pytest
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from vip.clients.workbench_pages import (
     Homepage,
     Homepage_2026_05,
-    _close_dialog_via_cancel_button,
-    _close_dialog_via_escape,
+    NewSessionDialog,
+    dismiss_new_session_dialog,
     get_homepage,
-    get_new_session_dialog_close_strategy,
     parse_workbench_version,
 )
 from vip.version import ProductVersion
@@ -118,38 +119,182 @@ class TestParseWorkbenchVersion:
         assert parse_workbench_version("Some other product 2026.07.0") is None
 
 
-class TestGetNewSessionDialogCloseStrategy:
-    def test_below_threshold_returns_cancel_button_strategy(self):
-        assert get_new_session_dialog_close_strategy("2026.04.9") is _close_dialog_via_cancel_button
+class _FakeLocator:
+    """A locator in the fake page; ``scoped`` is True once filtered to New Session."""
 
-    def test_exact_threshold_returns_escape_strategy(self):
-        assert get_new_session_dialog_close_strategy("2026.05.0") is _close_dialog_via_escape
+    def __init__(self, page: _FakeDialogPage, kind: str, *, scoped: bool = False):
+        self._page = page
+        self._kind = kind
+        self._scoped = scoped
 
-    def test_above_threshold_returns_escape_strategy(self):
-        assert get_new_session_dialog_close_strategy("2027.01.0") is _close_dialog_via_escape
+    def _use(self) -> None:
+        if not self._scoped:
+            self._page.calls.append(f"unscoped-{self._kind}")
 
-    def test_none_falls_back_to_cancel_button_strategy(self):
-        assert get_new_session_dialog_close_strategy(None) is _close_dialog_via_cancel_button
+    @property
+    def first(self) -> _FakeLocator:
+        return self
 
-    def test_unparseable_string_falls_back_to_cancel_button_strategy(self):
-        assert get_new_session_dialog_close_strategy("garbage") is _close_dialog_via_cancel_button
+    def filter(self, *, has: _FakeLocator) -> _FakeLocator:
+        self._page.filtered_by = (has._kind, has._page.last_has_text)
+        return _FakeLocator(self._page, "dialog", scoped=True)
 
-    def test_strategies_are_callables_accepting_a_page(self):
-        import inspect
+    def locator(self, selector: str) -> _FakeLocator:
+        self._use()
+        assert selector == NewSessionDialog.CANCEL_BUTTON
+        return _FakeLocator(self._page, "cancel", scoped=self._scoped)
 
-        for fn in (_close_dialog_via_cancel_button, _close_dialog_via_escape):
-            sig = inspect.signature(fn)
-            params = list(sig.parameters.values())
-            assert len(params) == 1
-            assert params[0].name == "page"
+    def count(self) -> int:
+        if self._kind == "visible-dialogs":
+            return (1 if self._page.open else 0) + self._page.other_dialogs
+        self._use()
+        if self._kind == "cancel":
+            return 1 if self._page.has_cancel else 0
+        return 1 if self._page.open else 0
+
+    def is_visible(self) -> bool:
+        self._use()
+        return self._page.open
+
+    def click(self, timeout: float | None = None) -> None:
+        self._use()
+        self._page.calls.append("click-cancel")
+        if self._page.click_error is not None:
+            raise self._page.click_error
+        # Models the exit animation: the dialog stays visible until waited on.
+        self._page.closing = self._page.cancel_closes
+
+    def press(self, key: str, timeout: float | None = None) -> None:
+        self._use()
+        self._page.calls.append(f"press-{key}")
+        if self._page.escape_closes:
+            self._page.closing = True
+
+    def wait_for(self, state: str, timeout: float | None = None) -> None:
+        self._use()
+        self._page.calls.append(f"wait-{state}")
+        if self._page.closing:
+            self._page.open = False
+        if self._page.open:
+            raise PlaywrightTimeoutError("dialog still visible")
 
 
-@pytest.mark.parametrize("version", ["2026.05.0", "2026.05.1", "2027.01.0"])
-def test_resolution_is_consistent_between_factory_and_strategy(version):
-    # Both tables share the same 2026.05.0 threshold in this codebase today;
-    # confirm they resolve in lockstep for versions at/after it.
-    assert get_homepage(version) is Homepage_2026_05
-    assert get_new_session_dialog_close_strategy(version) is _close_dialog_via_escape
+class _FakeKeyboard:
+    """A page-wide key press would reach whichever modal has focus."""
+
+    def __init__(self, page: _FakeDialogPage):
+        self._page = page
+
+    def press(self, key: str) -> None:
+        self._page.calls.append(f"unscoped-keyboard-{key}")
+
+
+class _FakeDialogPage:
+    """Just enough of a Playwright ``Page`` to drive the dismiss helper.
+
+    Any locator used without first being filtered to the New Session dialog
+    records an ``unscoped-*`` call, so a test fails if the helper could act on
+    another open modal.
+    """
+
+    def __init__(
+        self,
+        *,
+        has_cancel: bool,
+        cancel_closes: bool = True,
+        escape_closes: bool = True,
+        click_error: Exception | None = None,
+        other_dialogs: int = 0,
+    ):
+        self.open = True
+        self.other_dialogs = other_dialogs
+        self.closing = False
+        self.has_cancel = has_cancel
+        self.cancel_closes = cancel_closes
+        self.escape_closes = escape_closes
+        self.click_error = click_error
+        self.calls: list[str] = []
+        self.filtered_by: tuple[str, re.Pattern[str] | str | None] | None = None
+        self.last_has_text: re.Pattern[str] | str | None = None
+        self.keyboard = _FakeKeyboard(self)
+
+    def locator(
+        self, selector: str, *, has_text: re.Pattern[str] | str | None = None
+    ) -> _FakeLocator:
+        self.last_has_text = has_text
+        kinds = {
+            NewSessionDialog.DIALOG: "dialog",
+            NewSessionDialog.TITLE: "title",
+            NewSessionDialog.CANCEL_BUTTON: "cancel",
+            f"{NewSessionDialog.DIALOG}:visible": "visible-dialogs",
+        }
+        return _FakeLocator(self, kinds[selector])
+
+
+class TestDismissNewSessionDialog:
+    def test_cancel_selector_covers_both_dialog_generations(self):
+        assert "#modalCancelBtn" in NewSessionDialog.CANCEL_BUTTON
+        assert "button:text-is('Cancel')" in NewSessionDialog.CANCEL_BUTTON
+
+    def test_acts_only_on_the_new_session_dialog(self):
+        page = _FakeDialogPage(has_cancel=True)
+        dismiss_new_session_dialog(page)
+        assert page.filtered_by is not None
+        kind, title = page.filtered_by
+        assert kind == "title"
+        assert isinstance(title, re.Pattern)
+        assert title.search("New Session")
+        assert title.search(" New Session ")
+        assert not title.search("New Session Settings")
+        assert not [c for c in page.calls if c.startswith("unscoped-")]
+
+    def test_clicks_cancel_when_present(self):
+        page = _FakeDialogPage(has_cancel=True)
+        dismiss_new_session_dialog(page)
+        assert not page.open
+        assert page.calls == ["click-cancel", "wait-hidden"]
+
+    def test_presses_escape_when_no_cancel_button(self):
+        page = _FakeDialogPage(has_cancel=False)
+        dismiss_new_session_dialog(page)
+        assert not page.open
+        assert page.calls == ["press-Escape", "wait-hidden"]
+
+    def test_falls_back_to_escape_when_cancel_does_not_close(self):
+        page = _FakeDialogPage(has_cancel=True, cancel_closes=False)
+        dismiss_new_session_dialog(page)
+        assert not page.open
+        assert page.calls == ["click-cancel", "wait-hidden", "press-Escape", "wait-hidden"]
+
+    def test_falls_back_to_escape_when_cancel_click_fails(self):
+        page = _FakeDialogPage(has_cancel=True, click_error=PlaywrightError("detached"))
+        dismiss_new_session_dialog(page)
+        assert not page.open
+        assert page.calls == ["click-cancel", "press-Escape", "wait-hidden"]
+
+    @pytest.mark.parametrize("has_cancel", [True, False])
+    def test_escape_is_sent_to_the_dialog_not_the_page(self, has_cancel):
+        page = _FakeDialogPage(has_cancel=has_cancel, cancel_closes=False)
+        dismiss_new_session_dialog(page)
+        assert "press-Escape" in page.calls
+        assert not [c for c in page.calls if c.startswith("unscoped-")]
+
+    @pytest.mark.parametrize("has_cancel", [True, False])
+    def test_no_escape_when_another_dialog_is_visible(self, has_cancel):
+        page = _FakeDialogPage(has_cancel=has_cancel, cancel_closes=False, other_dialogs=1)
+        dismiss_new_session_dialog(page)
+        assert page.open
+        assert not [c for c in page.calls if "Escape" in c]
+
+    def test_never_raises_when_dialog_stays_open(self):
+        page = _FakeDialogPage(
+            has_cancel=True,
+            escape_closes=False,
+            click_error=PlaywrightTimeoutError("not actionable"),
+        )
+        dismiss_new_session_dialog(page)
+        assert page.open
+        assert page.calls == ["click-cancel", "press-Escape", "wait-hidden"]
 
 
 class TestRStudioSessionWorkbenchJobsSelectors:

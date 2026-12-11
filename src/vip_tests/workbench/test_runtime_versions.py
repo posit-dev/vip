@@ -5,13 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pytest_bdd import given, scenario, then, when
 
 from vip import attest
-from vip.clients.workbench_pages import Homepage, NewSessionDialog
+from vip.clients.workbench_pages import Homepage, NewSessionDialog, dismiss_new_session_dialog
 from vip_tests.workbench.conftest import (
     TIMEOUT_CLEANUP,
     TIMEOUT_DIALOG,
@@ -23,7 +22,14 @@ from vip_tests.workbench.conftest import (
     unique_session_name,
     workbench_login,
 )
-from vip_tests.workbench.pages import ConsolePaneSelectors, RStudioSession
+from vip_tests.workbench.exec import rstudio_eval
+from vip_tests.workbench.pages import RStudioSession
+from vip_tests.workbench.runtime_probe import (
+    PYTHON_VERSIONS_R_EXPR,
+    R_VERSIONS_R_EXPR,
+    found_versions,
+    missing_versions,
+)
 
 pytestmark = pytest.mark.order(50)
 
@@ -32,9 +38,17 @@ _FILENAME = Path(__file__).name
 
 @scenario(
     "test_runtime_versions.feature",
-    "Launched RStudio session reports an expected R version",
+    "Launched RStudio session can run each expected R version",
 )
 def test_r_version_in_session():
+    pass
+
+
+@scenario(
+    "test_runtime_versions.feature",
+    "Launched RStudio session can run each expected Python version",
+)
+def test_python_versions_in_session():
     pass
 
 
@@ -78,31 +92,10 @@ def r_versions_specified(expected_r_versions):
         attest.not_applicable("No expected R versions specified in vip.toml [runtimes]")
 
 
-def _dismiss_dialog(page: Page) -> None:
-    """Best-effort close of the New Session dialog.
-
-    The legacy ``#modalCancelBtn`` (``NewSessionDialog.CANCEL_BUTTON``) is not
-    present/actionable in the current Workbench New Session dialog, so a direct
-    click hangs until timeout.  Try the cancel button briefly, fall back to
-    pressing Escape, and never let dialog teardown fail an assertion-focused
-    test.  Mirrors the defensive dismiss in ``test_ide_launch._dismiss_dialog_and_skip``.
-    """
-    dialog = page.locator(NewSessionDialog.DIALOG)
-    try:
-        cancel = page.locator(NewSessionDialog.CANCEL_BUTTON)
-        if cancel.count() > 0:
-            cancel.click(timeout=TIMEOUT_QUICK)
-    except (PlaywrightTimeoutError, PlaywrightError):
-        pass
-    try:
-        if dialog.count() > 0 and dialog.first.is_visible():
-            page.keyboard.press("Escape")
-    except (PlaywrightTimeoutError, PlaywrightError):
-        pass
-    try:
-        expect(dialog).not_to_be_visible(timeout=TIMEOUT_QUICK)
-    except (AssertionError, PlaywrightTimeoutError, PlaywrightError):
-        pass
+@given("expected Python versions are specified in vip.toml")
+def python_versions_specified(expected_python_versions):
+    if not expected_python_versions:
+        attest.not_applicable("No expected Python versions specified in vip.toml [runtimes]")
 
 
 def _open_dialog_with_rstudio_tab(page: Page):
@@ -127,7 +120,7 @@ def _open_dialog_with_rstudio_tab(page: Page):
     ide_display = NewSessionDialog.ide_display_name("RStudio")  # "RStudio Pro"
     ide_tab = dialog.get_by_role("tab", name=ide_display)
     if ide_tab.count() == 0:
-        _dismiss_dialog(page)
+        dismiss_new_session_dialog(page)
         attest.not_applicable(f"{ide_display} IDE not available in this Workbench deployment")
     ide_tab.click(timeout=TIMEOUT_QUICK)
 
@@ -138,7 +131,7 @@ def _open_dialog_with_rstudio_tab(page: Page):
             state="visible", timeout=TIMEOUT_QUICK
         )
     except PlaywrightTimeoutError:
-        _dismiss_dialog(page)
+        dismiss_new_session_dialog(page)
         attest.not_applicable(
             f"{ide_display} tab opened but Launch button did not appear — "
             "the IDE may not be installed or available on this Workbench instance"
@@ -185,7 +178,6 @@ def start_rstudio_session(
     session_name = unique_session_name(_FILENAME)
     session_context["name"] = session_name
     session_context["ide_type"] = "RStudio"
-    session_context["expected_r_version"] = expected_r_versions[0]
 
     # Select the RStudio Pro IDE tab so an RStudio session launches.  Without
     # this the dialog launches its default IDE (Positron on current Workbench),
@@ -209,21 +201,27 @@ def session_becomes_active(page: Page, session_context: dict):
     join_session(page, session_name)
 
 
-@then("the RStudio console reports the expected R version")
-def rstudio_reports_r_version(page: Page, session_context: dict):
-    expected_version = session_context["expected_r_version"]
-
+@then("each expected R version runs inside the session")
+def r_versions_run_in_session(page: Page, expected_r_versions: list[str]):
     expect(page.locator(RStudioSession.CONTAINER)).to_be_visible(timeout=TIMEOUT_IDE_LOAD)
+    output = rstudio_eval(page, R_VERSIONS_R_EXPR, timeout=TIMEOUT_IDE_LOAD)
+    missing = missing_versions(expected_r_versions, output, "r")
+    assert not missing, (
+        f"R versions not runnable in the session: {missing}. "
+        f"Found: {found_versions(output, 'r') or 'none'} (checked /opt/R/*/bin/R and R on PATH)"
+    )
 
-    console_input = page.locator(ConsolePaneSelectors.INPUT)
-    expect(console_input).to_be_visible(timeout=TIMEOUT_IDE_LOAD)
-    console_input.click()
-    console_input.type("R.version$major")
-    console_input.press("Enter")
 
-    console_output = page.locator(ConsolePaneSelectors.OUTPUT)
-    major = expected_version.split(".")[0]
-    expect(console_output).to_contain_text(f'[1] "{major}"', timeout=TIMEOUT_IDE_LOAD)
+@then("each expected Python version runs inside the session")
+def python_versions_run_in_session(page: Page, expected_python_versions: list[str]):
+    expect(page.locator(RStudioSession.CONTAINER)).to_be_visible(timeout=TIMEOUT_IDE_LOAD)
+    output = rstudio_eval(page, PYTHON_VERSIONS_R_EXPR, timeout=TIMEOUT_IDE_LOAD)
+    missing = missing_versions(expected_python_versions, output)
+    assert not missing, (
+        f"Python versions not runnable in the session: {missing}. "
+        f"Found: {found_versions(output) or 'none'} (checked /opt/python/*/bin/python3 "
+        "and python3/python on PATH)"
+    )
 
 
 @then("the session is cleaned up")

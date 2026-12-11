@@ -3,6 +3,27 @@
 > Starting with `2026.7.0`, VIP moves from semantic versioning to calendar versioning (`YYYY.M.PATCH`, e.g. `2026.7.3`), cut on a weekly Thursday train rather than on every merge -- see `docs/development.md` ("Versioning and the release cadence") for the rule and the rationale. If you pin `posit-vip~=0.58` or `posit-vip<1.0`, that pin will stop matching new releases: `2026.7.0` satisfies neither constraint, so resolvers will silently stop selecting updates rather than erroring. Widen the pin (e.g. `posit-vip>=0.58`) to keep receiving releases.
 
 
+## v2026.12.1 (2026-12-10)
+
+### Bug Fixes
+
+- **security**: Accept TLS-only ports that reject plaintext with 400 ([#876](https://github.com/posit-dev/vip/pull/876), [`c20bb59`](https://github.com/posit-dev/vip/commit/c20bb59f832da94d016718484d294c2729a75d10))
+
+- **workbench**: Close New Session dialog on 2026.05+ with one helper ([#880](https://github.com/posit-dev/vip/pull/880), [`0364917`](https://github.com/posit-dev/vip/commit/0364917b6f8945ed62df4a8da86ac8a63417676e))
+
+### Continuous Integration
+
+- Fail version resolution when a tag has no linux/amd64 image ([#877](https://github.com/posit-dev/vip/pull/877), [`c5b28fd`](https://github.com/posit-dev/vip/commit/c5b28fdac49392f90b8275fbcbbdb4361b3a635d))
+
+- **docker**: Build vip image for amd64 and arm64 ([#882](https://github.com/posit-dev/vip/pull/882), [`42f15ed`](https://github.com/posit-dev/vip/commit/42f15ed145eb0c31d7c7dd43a726dc72c0ecc92d))
+
+### Features
+
+- **capabilities**: Cover all of vip.toml and fail when unproven ([#867](https://github.com/posit-dev/vip/pull/867), [`cc6c996`](https://github.com/posit-dev/vip/commit/cc6c9966f4c8d494092292bec20f81ce6d452d42))
+
+- **workbench**: Check that sign-in rejects a wrong password ([#872](https://github.com/posit-dev/vip/pull/872), [`a0c479a`](https://github.com/posit-dev/vip/commit/a0c479a71a7316a08adc511233484ee45cf8eedb))
+
+
 ## v2026.12.0 (2026-12-03)
 
 ### Bug Fixes

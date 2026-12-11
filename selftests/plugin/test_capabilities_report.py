@@ -105,3 +105,48 @@ def test_selected_check_cut_off_by_fail_fast_is_unproven(selftest_pytester, work
     }
     assert caps["connect.login"] == "unproven"
     assert caps["connect.api_key"] == "not_checked"
+
+
+_NA_ONLY = """
+import pytest
+from vip import attest
+
+@pytest.mark.proves_connect_login
+def test_login():
+    attest.not_applicable("login page not offered here")
+"""
+
+
+def test_declared_capability_proved_by_nothing_fails_the_run(selftest_pytester):
+    """The #602 case: the only check for a declared capability skipped as N/A."""
+    selftest_pytester.makefile(".toml", vip=_TOML)
+    selftest_pytester.makepyfile(test_na=_NA_ONLY)
+    report = selftest_pytester.path / "results.json"
+    result = selftest_pytester.runpytest("--vip-config=vip.toml", f"--vip-report={report}", "-n0")
+    assert result.ret == 6
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["exit_status"] == 6
+    assert {c["id"]: c["status"] for c in data["capabilities"]}["connect.login"] == "unproven"
+
+
+def test_allow_unproven_lets_an_unproven_capability_pass(selftest_pytester):
+    selftest_pytester.makefile(".toml", vip=_TOML)
+    selftest_pytester.makepyfile(test_na=_NA_ONLY)
+    result = selftest_pytester.runpytest("--vip-config=vip.toml", "-n0", "--vip-allow-unproven")
+    assert result.ret == 0
+
+
+def test_a_not_checked_capability_does_not_fail_the_run(selftest_pytester):
+    """Deselected is not unproven: a partial run must stay green."""
+    selftest_pytester.makefile(".toml", vip=_TOML)
+    selftest_pytester.makepyfile(test_na=_NA_ONLY + "\n\ndef test_other():\n    pass\n")
+    result = selftest_pytester.runpytest("--vip-config=vip.toml", "-n0", "-k", "test_other")
+    assert result.ret == 0
+
+
+def test_collect_only_is_not_unproven(selftest_pytester):
+    """A dry run selects tagged checks without running them; that is not a failure."""
+    selftest_pytester.makefile(".toml", vip=_TOML)
+    selftest_pytester.makepyfile(test_na=_NA_ONLY)
+    result = selftest_pytester.runpytest("--vip-config=vip.toml", "-n0", "--collect-only")
+    assert result.ret == 0

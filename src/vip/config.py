@@ -266,6 +266,9 @@ class GitTestConfig:
     clone_url: str = ""
     auth_method: str = "https-token"  # "https-token" or "none" (anonymous clone)
     token: str = ""
+    # True only for the default WorkbenchConfig.from_dict fills in when vip.toml has
+    # no [workbench.git_test] block, so the deployment declared nothing about Git.
+    synthesized: bool = False
 
     _SUPPORTED_AUTH_METHODS = ("https-token", "none")
 
@@ -380,7 +383,9 @@ class WorkbenchConfig(ProductConfig):
             git_test=(
                 GitTestConfig.from_dict(git_test_raw)
                 if git_test_raw is not None
-                else GitTestConfig(clone_url=DEFAULT_PUBLIC_CLONE_URL, auth_method="none")
+                else GitTestConfig(
+                    clone_url=DEFAULT_PUBLIC_CLONE_URL, auth_method="none", synthesized=True
+                )
             ),
             chronicle_data_path=raw.get(
                 "chronicle_data_path", "/var/lib/rstudio-server/shared-storage/chronicle"

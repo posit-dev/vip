@@ -472,8 +472,14 @@ def _emit_extra_formats(fmt: str, results_path: Path) -> None:
         write_sarif(data, results_path.parent / "results.sarif")
 
 
-def _apply_unproven_exit_status(session: pytest.Session, exitstatus: int) -> int:
-    """Fail the run when checks went unproven, and return the effective status.
+def _apply_unproven_exit_status(
+    session: pytest.Session, exitstatus: int, capabilities: list[dict[str, Any]] | None = None
+) -> int:
+    """Fail the run when checks or declared capabilities went unproven.
+
+    A declared capability is unproven when its tagged checks ran but none passed,
+    which includes a check that skipped as not applicable: vip.toml said the
+    deployment has it, and nothing showed it does.
 
     Only promotes a status of 0. A real failure is the stronger signal and
     must not be masked -- if pytest already decided the run failed, that
@@ -489,15 +495,21 @@ def _apply_unproven_exit_status(session: pytest.Session, exitstatus: int) -> int
         return exitstatus
     results = session.config.stash.get(_results_key, None) or []
     unproven = [r for r in results if r.get("unproven")]
-    if not unproven:
+    unproven_capabilities = [c for c in capabilities or [] if c["status"] == "unproven"]
+    if not unproven and not unproven_capabilities:
         return exitstatus
 
     session.exitstatus = EXIT_UNPROVEN
     reasons = "\n".join(
-        f"  - {r['nodeid']}: {r.get('skip_reason') or 'no reason recorded'}" for r in unproven
+        [f"  - {r['nodeid']}: {r.get('skip_reason') or 'no reason recorded'}" for r in unproven]
+        + [
+            f"  - declared capability {c['id']} ({c['label']}): no check proved it"
+            for c in unproven_capabilities
+        ]
     )
     warn(
-        f"\nVIP: {len(unproven)} check(s) could not be verified. Nothing failed, "
+        f"\nVIP: {len(unproven) + len(unproven_capabilities)} check(s) or declared "
+        "capabilities could not be verified. Nothing failed, "
         f"but nothing was proven either:\n{reasons}\n"
         "Pass --vip-allow-unproven (or --allow-unproven via `vip verify`) "
         "to treat these as an ordinary skip.",
@@ -564,15 +576,24 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         if auth_session is not None:
             auth_session.cleanup()
 
-    if not is_worker:
-        exitstatus = _apply_unproven_exit_status(session, exitstatus)
-
-    report_path = session.config.getoption("--vip-report")
-    if not report_path or is_worker:
+    if is_worker:
         return
 
     cfg: VIPConfig = session.config.stash[_vip_config_key]
     results = session.config.stash.get(_results_key, [])
+    # A --collect-only run selects checks it never means to run, so its selection
+    # must not read as checks that were cut short.
+    selected_capabilities: set[str] = (
+        set()
+        if session.config.option.collectonly
+        else session.config.stash.get(_selected_capabilities_key, set())
+    )
+    capabilities = evaluate(declared(cfg), results, selected_capabilities)
+    exitstatus = _apply_unproven_exit_status(session, exitstatus, capabilities)
+
+    report_path = session.config.getoption("--vip-report")
+    if not report_path:
+        return
 
     # Include product metadata for the report.
     # Derive product list from _PRODUCT_MARKERS so new products are picked up automatically.
@@ -598,7 +619,6 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     # just ones that went through `--basic`.
     basic_mode = "not slow" in (session.config.getoption("markexpr", default="") or "")
 
-    selected_capabilities: set[str] = session.config.stash.get(_selected_capabilities_key, set())
     payload = {
         "generated_at": datetime.now(UTC).isoformat(),
         "deployment_name": cfg.deployment_name,
@@ -611,7 +631,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         "products": products,
         "settings": _run_settings(cfg),
         "results": results,
-        "capabilities": evaluate(declared(cfg), results, selected_capabilities),
+        "capabilities": capabilities,
     }
     base = _vip_base(session.config.getoption("--vip-base"))
     if base is not None:
