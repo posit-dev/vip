@@ -87,7 +87,7 @@ jobs:
 
       - name: Configure AWS credentials
         if: steps.gather.outputs.has_prs == 'true'
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
         with:
           role-to-assume: arn:aws:iam::935931255537:role/gha-claude-code
           role-session-name: vip-weekly-summary-${{ github.run_id }}
@@ -96,7 +96,7 @@ jobs:
       - name: Generate highlights with Claude
         if: steps.gather.outputs.has_prs == 'true'
         id: analyze
-        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1
+        uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1
         with:
           github_token: ${{ github.token }}
           use_bedrock: true
