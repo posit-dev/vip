@@ -312,6 +312,70 @@ def test_restore_shared_session_reports_failure_to_reauthenticate(caplog):
     assert any("sign" in r.message.lower() for r in caplog.records), caplog.records
 
 
+class _PasswordLoginPage:
+    """A signed-out password sign-in page: a native Sign In button, no homepage logo."""
+
+    url = "https://wb.example.com/auth-sign-in"
+
+    def __init__(self):
+        self.calls: list[str] = []
+
+    def goto(self, *a, **k):
+        self.calls.append("goto")
+
+    def wait_for_load_state(self, *a, **k):
+        pass
+
+    def locator(self, selector):
+        return _AuthFakeLocator(visible=lambda: False)
+
+    def get_by_role(self, role, name=None):
+        self.calls.append("get_by_role")
+        return _AuthFakeLocator(visible=lambda: True)
+
+
+class _FakeConfig:
+    def __init__(self, session=None):
+        import pytest
+
+        from vip.stash import _auth_session_key
+
+        self.stash = pytest.Stash()
+        if session is not None:
+            self.stash[_auth_session_key] = session
+
+
+def test_restore_after_signout_does_nothing_without_a_shared_auth_session():
+    """Password auth has no pre-loaded session: touching the page only burns the SSO timeout."""
+    from vip_tests.workbench.conftest import restore_session_after_signout
+
+    page = _PasswordLoginPage()
+
+    assert restore_session_after_signout(_FakeConfig(), page, "https://wb.example.com") is None
+    assert page.calls == []
+
+
+def test_restore_after_signout_restores_under_a_shared_auth_session(monkeypatch):
+    import vip_tests.workbench.login as wb
+
+    seen = []
+    monkeypatch.setattr(wb, "restore_shared_session", lambda page, url: seen.append(url) or True)
+
+    result = wb.restore_session_after_signout(
+        _FakeConfig(session=object()), _PasswordLoginPage(), "https://wb.example.com"
+    )
+
+    assert result is True
+    assert seen == ["https://wb.example.com"]
+
+
+def test_has_shared_auth_session_tracks_the_stash():
+    from vip_tests.workbench.conftest import has_shared_auth_session
+
+    assert has_shared_auth_session(_FakeConfig()) is False
+    assert has_shared_auth_session(_FakeConfig(session=object())) is True
+
+
 def test_restore_shared_session_returns_true_when_homepage_comes_back():
     from vip_tests.workbench.conftest import restore_shared_session
 

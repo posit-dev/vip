@@ -27,6 +27,7 @@ from vip.auth.workbench import (
     wait_for_saml_acs_to_settle,
 )
 from vip.clients.workbench_pages import Homepage, LoginPage
+from vip.stash import _auth_session_key
 from vip_tests.workbench.sessions import _skip_workbench_session_unproven
 from vip_tests.workbench.timeouts import TIMEOUT_PAGE_LOAD, TIMEOUT_QUICK, TIMEOUT_SSO_ROUNDTRIP
 
@@ -171,6 +172,27 @@ def _refresh_cached_session(page: Page) -> bool:
     except Exception as exc:  # noqa: BLE001
         logger.debug("Could not read storage state to refresh the auth cache: %s", exc)
     return True
+
+
+def has_shared_auth_session(config) -> bool:
+    """Whether this run holds a pre-loaded auth session (--interactive-auth / --headless-auth).
+
+    Only then do the scenarios share one Workbench account across xdist workers, and only
+    then can a silent SSO round-trip bring a signed-out browser back.
+    """
+    return config.stash.get(_auth_session_key, None) is not None
+
+
+def restore_session_after_signout(config, page: Page, workbench_url: str) -> bool | None:
+    """Run :func:`restore_shared_session` when a shared auth session exists, else do nothing.
+
+    Without one (password auth, per-worker accounts) no other scenario depends on this
+    browser's session, and the silent SSO click would only submit the empty password form and
+    wait out the whole SSO timeout. Returns ``None`` when no restore was attempted.
+    """
+    if not has_shared_auth_session(config):
+        return None
+    return restore_shared_session(page, workbench_url)
 
 
 def restore_shared_session(page: Page, workbench_url: str) -> bool:

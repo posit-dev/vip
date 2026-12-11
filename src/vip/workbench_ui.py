@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 
 from playwright.sync_api import Page
 
@@ -126,6 +127,14 @@ def _complete_sso_if_needed(page: Page) -> bool:
         return False  # no valid IdP session to complete SSO silently
 
 
+# True once a session row is painted or the homepage's initial session-model fetch
+# (``.../model?timestamp=0``) has finished, i.e. the list can no longer be late.
+_SESSION_LIST_SETTLED_JS = """() => !!document.querySelector("[aria-label^='select ']")
+    || performance.getEntriesByType('resource').some(
+        e => /\\/model\\?timestamp=0(&|$)/.test(e.name) && e.responseEnd > 0)"""
+_NEXT_PAINT_JS = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+
+
 def _wait_for_session_list(page: Page) -> None:
     """Wait for the client-rendered session table before enumerating rows.
 
@@ -136,15 +145,39 @@ def _wait_for_session_list(page: Page) -> None:
     sessions (issue #467).  Wait first for the homepage shell (the New Session
     button, present regardless of session count -- this is the same readiness
     signal ``assert_homepage_loaded`` uses), then for the first session-row
-    checkbox.  If no checkbox appears within the window the homepage is
-    genuinely empty (or still loading), so return quietly and let the caller
-    enumerate zero.  Best-effort: never raises.
+    checkbox *or* the empty-state message, so an account with no sessions
+    returns at once instead of waiting out the timeout.  The empty message only
+    counts once the page's initial session-model fetch has finished (the
+    homepage long-polls, so the network never goes idle); if that cannot be
+    confirmed, keep waiting for a row until the time budget runs out.  If
+    nothing appears, return quietly and let the caller enumerate zero.
+    Best-effort: never raises.
     """
-    for selector in (Homepage.NEW_SESSION_BUTTON, "[aria-label^='select ']"):
-        try:
-            page.locator(selector).first.wait_for(state="visible", timeout=TIMEOUT_PAGE_LOAD)
-        except Exception:  # noqa: BLE001
-            pass
+    started = time.monotonic()
+    try:
+        page.locator(Homepage.NEW_SESSION_BUTTON).first.wait_for(
+            state="visible", timeout=TIMEOUT_PAGE_LOAD
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    rows = page.locator("[aria-label^='select ']")
+    try:
+        rows.or_(page.locator(Homepage.SESSION_LIST_EMPTY)).first.wait_for(
+            state="visible", timeout=TIMEOUT_PAGE_LOAD
+        )
+        if rows.count() > 0:
+            return
+        remaining = TIMEOUT_PAGE_LOAD - int((time.monotonic() - started) * 1000)
+        # Playwright reads timeout=0 as "no timeout", so a spent budget skips the wait.
+        if remaining <= 0:
+            return
+        # Whichever comes first: a row paints, or the model fetch ends with no sessions.
+        page.wait_for_function(_SESSION_LIST_SETTLED_JS, timeout=remaining)
+        if rows.count() == 0:
+            # Let React paint the fetched rows before trusting the empty state.
+            page.evaluate(_NEXT_PAINT_JS)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def quit_vip_sessions_via_ui(
