@@ -17,18 +17,18 @@ class TestValidateSecret:
         with pytest.raises(AuthConfigError, match=ENV_VAR):
             validate_secret("not-valid-base32-!!!")
 
-    def test_80_bit_seed_is_rejected_with_actionable_message(self):
-        # 16 base32 characters decode to 80 bits, which pyotp 2.12 refuses.
+    def test_seed_under_80_bits_is_rejected_with_actionable_message(self):
+        # 12 base32 characters decode to 60 bits, below pyotp's 80-bit floor.
         with pytest.raises(AuthConfigError) as exc_info:
-            validate_secret("JBSWY3DPEHPK3PXP")
+            validate_secret("JBSWY3DPEHPK")
         message = str(exc_info.value)
         assert "VIP_TEST_TOTP_SECRET" in message
-        assert "at least 112 bits" in message
-        assert "23 base32 characters" in message
+        assert "at least 80 bits" in message
+        assert "16 base32 characters" in message
 
-    def test_112_bit_seed_passes(self):
-        # 23 base32 characters decode to 14 bytes, exactly 112 bits.
-        validate_secret("JBSWY3DPEHPK3PXPJBSWY3D")
+    def test_80_bit_seed_passes(self):
+        # 16 base32 characters decode to 80 bits; pyotp 2.12.3 accepts it (with a warning).
+        validate_secret("JBSWY3DPEHPK3PXP")
 
     def test_empty_string_raises(self):
         with pytest.raises(AuthConfigError, match=ENV_VAR):

@@ -30,7 +30,7 @@ def validate_secret(secret: str) -> None:
     except Exception as exc:
         raise AuthConfigError(
             f"{ENV_VAR} is not a valid base32 TOTP seed: {exc}. A seed must be base32 "
-            "and decode to at least 112 bits (23 base32 characters); if your IdP issued "
+            "and decode to at least 80 bits (16 base32 characters); if your IdP issued "
             "a shorter one, re-enroll the account's authenticator to get a longer seed."
         ) from exc
 
