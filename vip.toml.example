@@ -165,7 +165,7 @@ provider = "password"
 #
 # For unattended MFA-protected runs (--headless-auth only), set
 # VIP_TEST_TOTP_SECRET to the base32 TOTP seed of a DEDICATED TEST SERVICE
-# ACCOUNT. The seed must decode to at least 80 bits (16 or more base32
+# ACCOUNT. The seed must decode to at least 112 bits (23 or more base32
 # characters); re-enroll the account for a longer seed if yours is shorter. The seed is equivalent to bypassing 2FA — never use a personal
 # account's seed and never commit it to source control.
 # username = "..."

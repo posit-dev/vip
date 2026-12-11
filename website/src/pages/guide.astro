@@ -95,7 +95,7 @@ import "../styles/docs.css";
           <p>
             For fully unattended runs against an MFA-protected service account,
             set <code>VIP_TEST_TOTP_SECRET</code> to the account's base32 TOTP
-            seed (at least 80 bits, which is 16 or more base32 characters; re-enroll
+            seed (at least 112 bits, which is 23 or more base32 characters; re-enroll
             the account for a longer seed if yours is shorter). VIP generates the
             current code automatically when the IdP asks for it. <strong>The seed is equivalent to bypassing 2FA.</strong>
             Only use it with a dedicated test service account, never with a
@@ -206,7 +206,7 @@ vip verify --connect-url https://connect.example.com --no-interactive-auth</code
                 </tr>
                 <tr>
                   <td><code>VIP_TEST_TOTP_SECRET</code></td>
-                  <td>Base32 TOTP seed for the test service account, at least 80 bits (16 or more characters). Optional; only used by <code>--headless-auth</code> when the IdP issues an MFA challenge.</td>
+                  <td>Base32 TOTP seed for the test service account, at least 112 bits (23 or more characters). Optional; only used by <code>--headless-auth</code> when the IdP issues an MFA challenge.</td>
                 </tr>
               </tbody>
             </table>
