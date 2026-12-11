@@ -276,6 +276,7 @@ def _run_session_cleanup(
         proxy=vip_config.proxy,
         owner=owner,
     )
+    logger.warning("TIMING api_reachable=%s remaining=%s", api_reachable, remaining)  # TEMP-DEBUG
     if not api_reachable or remaining != 0:
         _quit_vip_sessions_via_ui(page, workbench_client.base_url, owner=owner)
         # Best-effort post-escalation check, for logging only -- never blocks

@@ -182,7 +182,10 @@ def quit_vip_sessions_via_ui(
                 base_url,
             )
             return 0
+        import time as _t  # TEMP-DEBUG
+        _s = _t.monotonic()
         _wait_for_session_list(page)
+        logger.warning("TIMING wait_for_session_list=%.1fs", _t.monotonic() - _s)  # TEMP-DEBUG
         for _ in range(max_iterations):
             checkboxes = page.locator("[aria-label^='select ']")
             labels = [
