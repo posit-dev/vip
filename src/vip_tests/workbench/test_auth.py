@@ -78,7 +78,11 @@ def _other_workers_finished(request: pytest.FixtureRequest) -> None:
 def _restore_session_after_signout(page: Page, workbench_url: str):
     """Put the shared Workbench session back after the sign-out scenario."""
     yield
-    restore_shared_session(page, workbench_url)
+    import time as _t  # TEMP-DEBUG
+    _s = _t.monotonic()
+    _ok = restore_shared_session(page, workbench_url)
+    import logging as _l  # TEMP-DEBUG
+    _l.getLogger("vip.tmp").warning("TIMING restore=%.1fs ok=%s url=%s", _t.monotonic() - _s, _ok, page.url)
 
 
 @pytest.fixture
