@@ -85,7 +85,6 @@ services:
       start_period: 20s
 
   connect:
-    image: vip-mock-idp-connect:local
     build:
       context: ./docker/connect
       dockerfile: Dockerfile.oidc
@@ -123,7 +122,6 @@ services:
       start_period: 30s
 
   workbench:
-    image: vip-mock-idp-workbench:local
     build:
       context: ./docker/workbench
       dockerfile: Dockerfile.oidc
@@ -160,7 +158,6 @@ services:
   # service above (the OIDC control) is untouched.
   workbench-saml:
     profiles: ["saml"]
-    image: vip-mock-idp-workbench-saml:local
     build:
       context: ./docker/workbench
       dockerfile: Dockerfile.saml
