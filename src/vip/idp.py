@@ -287,17 +287,14 @@ def _fill_okta_login(page: Page, username: str, password: str) -> None:
         "input[autocomplete='one-time-code']",
         "input[data-se='credentials.passcode']",
     )
-    totp_field = None
-    deadline_totp = time.monotonic() + _MFA_DETECT_TIMEOUT / 1000
-    while time.monotonic() < deadline_totp:
-        for sel in totp_selectors:
-            loc = page.locator(sel)
-            if loc.count() > 0 and loc.first.is_visible():
-                totp_field = loc.first
-                break
-        if totp_field:
-            break
-        page.wait_for_timeout(500)
+    candidates = page.locator(totp_selectors[0])
+    for sel in totp_selectors[1:]:
+        candidates = candidates.or_(page.locator(sel))
+    totp_field = candidates.first
+    try:
+        totp_field.wait_for(state="visible", timeout=_MFA_DETECT_TIMEOUT)
+    except PlaywrightTimeout:
+        totp_field = None
 
     if totp_field:
         debug(">>> Okta: TOTP input detected.")

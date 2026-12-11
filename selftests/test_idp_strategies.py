@@ -175,6 +175,8 @@ class TestOktaLogin:
     def _page(self, *, url_after_password, extra=None):
         """A page that navigates to *url_after_password* once the password step is submitted."""
         passcode = _loc(count=1, visible=False)
+        # The TOTP wait chains the candidate selectors with .or_(); collapse it onto one mock.
+        passcode.or_.return_value = passcode
         submit = _loc(count=1, visible=True, text="Next")
         page = _Page(
             {
@@ -222,12 +224,15 @@ class TestOktaLogin:
 
     def test_totp_challenge_fills_code_and_submits(self):
         passcode = _loc(count=1, visible=True)
+        passcode.or_.return_value = passcode
         page = self._page(url_after_password=self._MFA_URL, extra={self._PASSCODE: passcode})
 
         with patch("vip.idp.totp.get_code", return_value="135790"):
             _fill_okta_login(page.mock, "alice", "s3cret")
 
         passcode.fill.assert_called_once_with("s3cret")
+        passcode.first.wait_for.assert_called_once()
+        assert passcode.first.wait_for.call_args.kwargs["state"] == "visible"
         passcode.first.clear.assert_called_once_with()
         passcode.first.fill.assert_called_once_with("135790")
         # identifier, password and TOTP submissions
@@ -236,11 +241,9 @@ class TestOktaLogin:
     def test_push_fallback_waits_for_enter_and_challenge_to_clear(self, capsys):
         # MFA URL but no TOTP input ever appears: the strategy asks for a push approval.
         page = self._page(url_after_password=self._MFA_URL)
+        page.locators[self._PASSCODE].first.wait_for.side_effect = PlaywrightTimeout("no totp")
 
-        with (
-            patch("builtins.input", return_value="") as fake_input,
-            patch("vip.idp._MFA_DETECT_TIMEOUT", 0),
-        ):
+        with patch("builtins.input", return_value="") as fake_input:
             _fill_okta_login(page.mock, "alice", "s3cret")
 
         fake_input.assert_called_once_with()
