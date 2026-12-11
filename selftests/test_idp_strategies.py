@@ -57,6 +57,7 @@ class TestKeycloakLogin:
     def _no_temp_stale_code(self, monkeypatch):
         # TEMP: the stale-first-code hack in vip.idp would bypass the patched get_code.
         monkeypatch.setattr("vip.idp._TEMP_STALE_USED", True)
+        monkeypatch.setattr("vip.idp._KC_OTP_RESULT_TIMEOUT", 300)
 
     _USER = "input[id='username']"
     _PASS = "input[id='password']"
@@ -104,6 +105,7 @@ class TestKeycloakLogin:
     def _rejecting_page(self, *, rejections: int):
         """A page whose OTP form shows an error for the first N OTP submits."""
         page = self._page(mfa=True)
+        page.mock.url = self._AUTH_URL
         error = _loc(visible=False)
         page.locators[self._ERROR] = error
         state = {"clicks": 0}
@@ -152,6 +154,40 @@ class TestKeycloakLogin:
 
         fills = [c.args for c in page.locators[self._OTP].fill.call_args_list]
         assert fills == [("111111",), ("222222",)]
+
+    def test_post_back_to_the_same_url_with_the_otp_form_is_a_rejection(self, monkeypatch):
+        # Submitting a bad code POSTs and re-renders the OTP form at the same login-actions
+        # URL. While the new document loads the input is briefly absent, which must not be
+        # read as the login moving on.
+        monkeypatch.setenv("VIP_TEST_TOTP_SECRET", self._SEED)
+        page = self._page(mfa=True)
+        page.mock.url = self._AUTH_URL
+        otp = page.locators[self._OTP]
+        # Absent until the checker has polled twice, then back: the re-rendered form.
+        otp.is_visible.side_effect = lambda: page.mock.wait_for_timeout.call_count >= 2
+
+        with patch("vip.idp.totp.get_code", side_effect=["111111", "222222"]):
+            _fill_keycloak_login(page.mock, "alice", "s3cret")
+
+        fills = [c.args for c in otp.fill.call_args_list]
+        assert fills == [("111111",), ("222222",)]
+
+    def test_leaving_the_authenticate_path_is_acceptance(self, monkeypatch):
+        monkeypatch.setenv("VIP_TEST_TOTP_SECRET", self._SEED)
+        page = self._page(mfa=True)
+        page.mock.url = self._AUTH_URL
+
+        def leave():
+            page.mock.url = "https://workbench.example.com/home"
+
+        # Click 1 submits credentials; click 2 submits the OTP, after which the browser leaves.
+        clicks = iter([None, leave])
+        page.locators[self._SUBMIT].click.side_effect = lambda: (lambda f: f and f())(next(clicks))
+
+        with patch("vip.idp.totp.get_code", return_value="111111"):
+            _fill_keycloak_login(page.mock, "alice", "s3cret")
+
+        assert page.locators[self._OTP].fill.call_count == 1
 
     def test_otp_form_on_another_url_is_not_a_rejection(self, monkeypatch):
         monkeypatch.setenv("VIP_TEST_TOTP_SECRET", self._SEED)
