@@ -25,6 +25,12 @@ _KC_USERNAME = "input[id='username']"
 _KC_PASSWORD = "input[id='password']"
 _KC_SUBMIT = "button[id='kc-login']"
 _KC_OTP = "input[id='otp']"
+# Keycloak re-renders the OTP form when it rejects a code. keycloak.v2's field.ftl gives the
+# field error id="input-error-<name>" and marks the input aria-invalid; template.ftl renders a
+# page-level error as .kc-feedback-text. Selectors checked against Keycloak 26.5.
+_KC_OTP_ERROR = "#input-error-otp, input[id='otp'][aria-invalid='true'], .kc-feedback-text"
+# Keycloak serves every authentication step, the OTP form included, from this path.
+_KC_AUTHENTICATE_PATH = "/login-actions/authenticate"
 
 # Okta selectors.
 _OKTA_IDENTIFIER = "input[name='identifier']"
@@ -51,6 +57,8 @@ _SF_CONSENT_TIMEOUT = 5_000
 _FORM_TIMEOUT = int(15_000 * timeout_scale())
 # Timeout for detecting whether MFA is required after login submit (ms) — scaled.
 _MFA_DETECT_TIMEOUT = int(10_000 * timeout_scale())
+# How long to watch for Keycloak to accept or reject a submitted OTP (ms) — scaled.
+_KC_OTP_RESULT_TIMEOUT = int(10_000 * timeout_scale())
 # Timeout for MFA completion after user is prompted (ms).
 # This is a human wait, not a server operation — deliberately not scaled.
 _MFA_TIMEOUT = 300_000  # 5 minutes
@@ -85,6 +93,46 @@ def _fill_keycloak_login(page: Page, username: str, password: str) -> None:
     otp_field.fill(code)
     page.locator(_KC_SUBMIT).click()
     debug(">>> Keycloak: TOTP code submitted.")
+
+    # Keycloak refuses a code it has already accepted, and a TOTP code is the same for the
+    # whole 30 s window, so a second login in that window (a separate vip process, say) is
+    # rejected. A generated code can be replaced by the next window's; a typed one cannot.
+    if not os.environ.get(totp.ENV_VAR, "").strip():
+        return
+    if not _keycloak_rejected_otp(page, otp_field):
+        return
+    wait_s = totp.seconds_until_next_window() + 1
+    debug(f">>> Keycloak: TOTP code rejected; retrying with the next code in {wait_s:.0f}s.")
+    page.wait_for_timeout(int(wait_s * 1000))
+    otp_field.fill(totp.get_code())
+    page.locator(_KC_SUBMIT).click()
+    debug(">>> Keycloak: TOTP code resubmitted.")
+
+
+def _keycloak_rejected_otp(page: Page, otp_field: Locator) -> bool:
+    """Return True if Keycloak rejected the OTP that was just submitted.
+
+    A rejected code POSTs and re-renders the OTP form at the same login-actions URL, so a
+    navigation alone proves nothing: the code was accepted only once the browser leaves
+    Keycloak's authenticate path. While it stays there, an error element means rejected, and
+    so does the OTP input still showing when _KC_OTP_RESULT_TIMEOUT runs out, so a theme
+    change cannot hide a rejection.
+    """
+    error = page.locator(_KC_OTP_ERROR).first
+    deadline = time.monotonic() + _KC_OTP_RESULT_TIMEOUT / 1000
+    while time.monotonic() < deadline:
+        if _KC_AUTHENTICATE_PATH not in page.url:
+            return False
+        try:
+            if error.is_visible():
+                return True
+        except Error:
+            pass  # mid-navigation; look again on the next poll
+        page.wait_for_timeout(250)
+    try:
+        return _KC_AUTHENTICATE_PATH in page.url and otp_field.is_visible()
+    except Error:
+        return False
 
 
 def _select_totp_authenticator(page: Page) -> None:
