@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable
 from urllib.parse import urlparse
 
-from playwright.sync_api import Error, Page
+from playwright.sync_api import Error, Locator, Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from vip import totp
@@ -290,9 +290,9 @@ def _fill_okta_login(page: Page, username: str, password: str) -> None:
     candidates = page.locator(totp_selectors[0])
     for sel in totp_selectors[1:]:
         candidates = candidates.or_(page.locator(sel))
-    totp_field = candidates.first
+    totp_field: Locator | None = candidates.first
     try:
-        totp_field.wait_for(state="visible", timeout=_MFA_DETECT_TIMEOUT)
+        candidates.first.wait_for(state="visible", timeout=_MFA_DETECT_TIMEOUT)
     except PlaywrightTimeout:
         totp_field = None
 
