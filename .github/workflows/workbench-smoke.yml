@@ -323,7 +323,9 @@ jobs:
             #                        a session then skipped at its @then
             #   test_session_idle    0/2 — needs idle_timeout_minutes, then waits it out
             #   test_chronicle       0/1 — needs [chronicle] enabled
-            #   test_sessions        0/1 — container does not support suspend/resume
+            #   test_sessions        1/1 — joins the session before suspending it,
+            #                        since a Suspend sent before rsession listens
+            #                        kills the session
             #   test_publish_to_connect — deselected, Connect is disabled here
             files="${files}
               src/vip_tests/workbench/test_sessions.py
