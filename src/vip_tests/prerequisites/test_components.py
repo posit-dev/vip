@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import httpx
-import pytest
 from pytest_bdd import parsers, scenarios, then, when
+
+from vip import attest
 
 # ---------------------------------------------------------------------------
 # Scenarios
@@ -30,7 +31,7 @@ def request_health_endpoint(product, vip_config):
     product_key = product.lower().replace(" ", "_")
     pc = vip_config.product_config(product_key)
     if not pc.is_configured:
-        pytest.skip(f"{product} is not configured")
+        attest.not_applicable(f"{product} is not configured")
     return httpx.get(f"{pc.url}{endpoint}", timeout=15, verify=vip_config.verify)
 
 

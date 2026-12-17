@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
 from pytest_bdd import given, scenario, then, when
+
+from vip import attest
 
 
 @scenario("test_repos.feature", "CRAN mirror is accessible")
@@ -64,11 +65,11 @@ def _first_repo_serving(pm_client, *, ecosystem, matches, available, package, no
         if name and matches(repo_type, name):
             candidates.append(name)
     if not candidates:
-        pytest.skip(f"No {ecosystem} repository configured in Package Manager")
+        attest.not_applicable(f"No {ecosystem} repository configured in Package Manager")
     for repo_name in candidates:
         if available(repo_name, package):
             return repo_name
-    pytest.skip(
+    return attest.unproven(
         f"{ecosystem} {noun} {package!r} not available in any of {candidates} — "
         "repo may not be synced yet"
     )

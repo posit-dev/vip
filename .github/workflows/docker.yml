@@ -14,10 +14,17 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: posit-dev/vip
 
+# Pushes to a PR branch cancel that PR's older run. Every other event keys on
+# its own run id, so runs on main, schedules and tags are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # arm64 builds under QEMU emulation, several times slower than native.
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -28,12 +35,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -55,6 +65,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
+          platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -65,5 +76,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           ref="${REGISTRY}/${IMAGE_NAME}:${GITHUB_REF_NAME#v}"
-          docker pull "$ref"
-          docker run --rm "$ref" version
+          for platform in linux/amd64 linux/arm64; do
+            docker pull --platform "$platform" "$ref"
+            docker run --rm --platform "$platform" "$ref" version
+          done

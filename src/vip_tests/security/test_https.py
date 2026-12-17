@@ -11,6 +11,7 @@ import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from vip import attest
+from vip_tests.helpers import rejected_plaintext_on_tls
 
 # ---------------------------------------------------------------------------
 # Scenarios
@@ -47,11 +48,11 @@ def product_configured_https(product, vip_config):
     product_key = product.lower().replace(" ", "_")
     pc = vip_config.product_config(product_key)
     if not pc.is_configured:
-        pytest.skip(f"{product} is not configured")
+        attest.not_applicable(f"{product} is not configured")
     if not pc.url.startswith("https://"):
         # HTTP-only deployments (e.g. ephemeral test instances with
         # tls.insecure=true) cannot enforce HTTPS — not a finding. See #268.
-        pytest.skip(f"{product} URL is not HTTPS: {pc.url}")
+        attest.not_applicable(f"{product} URL is not HTTPS: {pc.url}")
     return pc.url
 
 
@@ -60,11 +61,6 @@ def make_http_request(product_url, vip_config):
     http_url = product_url.replace("https://", "http://")
     try:
         resp = httpx.get(http_url, follow_redirects=False, timeout=10, verify=vip_config.verify)
-        return {
-            "status": resp.status_code,
-            "location": resp.headers.get("location", ""),
-            "refused": False,
-        }
     except (httpx.NetworkError, httpx.ProtocolError):
         # NetworkError (ConnectError/ReadError/WriteError/CloseError) is a
         # refused, reset, or closed TCP connection; ProtocolError (its
@@ -89,13 +85,24 @@ def make_http_request(product_url, vip_config):
         # exactly the vacuous-check failure mode #555 exists to remove.
         # src/vip_tests/cross_product/test_ssl.py::request_http classifies
         # its sibling check the same narrow way -- keep the two in sync.
-        return {"status": None, "location": "", "refused": True}
+        return {"status": None, "location": "", "refused": True, "tls_only": False}
+    # A product terminating TLS on its own port (Connect on :3939) answers the
+    # plaintext request on that same port with an error page instead of a
+    # reset. request_http in cross_product/test_ssl.py makes the same call.
+    return {
+        "status": resp.status_code,
+        "location": resp.headers.get("location", ""),
+        "refused": False,
+        "tls_only": rejected_plaintext_on_tls(resp),
+    }
 
 
 @then("the connection is refused or redirected to HTTPS")
 def https_enforced(http_result):
     if http_result["refused"]:
         return  # HTTP port closed - good.
+    if http_result["tls_only"]:
+        return  # The port speaks only TLS and rejected plaintext - good.
     status = http_result["status"]
     assert status in (301, 302, 307, 308), (
         f"HTTP request was not refused or redirected (got HTTP {status}). HTTPS is not enforced."
@@ -115,7 +122,7 @@ def inspect_headers(product, vip_config):
     product_key = product.lower().replace(" ", "_")
     pc = vip_config.product_config(product_key)
     if not pc.is_configured:
-        pytest.skip(f"{product} is not configured")
+        attest.not_applicable(f"{product} is not configured")
 
     try:
         resp = httpx.get(pc.url, follow_redirects=True, timeout=15, verify=vip_config.verify)

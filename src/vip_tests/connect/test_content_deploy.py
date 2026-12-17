@@ -16,6 +16,7 @@ import pytest
 from pytest_bdd import scenario, then, when
 
 from vip import attest
+from vip.output import info
 from vip_tests.connect.bundles import _latest_version, build_shiny_bundle_files
 from vip_tests.connect.conftest import _make_tar_gz
 
@@ -49,21 +50,14 @@ _GIT_DIRECTORY = "extensions/quarto-document"
 # and every failure reverts to today's non-retried behavior -- it fails
 # closed, never silently.
 #
-# Filed as insurance, not a fix for chronic pain: as of 2026-07-29, this
-# signature had fired exactly once in connect-smoke.yml history, on
-# workflow_dispatch run 30398775778 (2026-07-28) -- a measurement run that
-# was never on the merge-gating path -- and every non-dispatch run
-# (pull_request, push, schedule) checked at that time was green. Both facts
-# will go stale as more runs accumulate: re-run
-# `gh run list --workflow connect-smoke.yml` and search for this failure
-# signature before repeating either claim, rather than trusting this
-# comment's word for it past the date above.
+# This is insurance, not a fix for a chronic failure. How often the
+# signature actually fires, and how to re-measure it, is tracked in vip#803;
+# check there rather than assuming the retry covers something common.
 #
-# Do not widen this match on the assumption it is covering something that
-# happens often -- as of the above date, it doesn't, and a broader match
-# trades away the "must still fail for other reasons" guarantee for no
-# evidenced benefit. "Widening" specifically means: adding a curl code,
-# adding a host, loosening the AND to an OR, or raising
+# Do not widen this match without that evidence: a broader match trades
+# away the "must still fail for other reasons" guarantee, so it needs a
+# measured benefit to justify it. "Widening" specifically means: adding a
+# curl code, adding a host, loosening the AND to an OR, or raising
 # _MAX_DEPLOY_ATTEMPTS above 2. Any of those needs its own fresh evidence of
 # a real, recurring failure shape -- not a hunch that this one might also
 # cover it.
@@ -192,7 +186,7 @@ def _get_bundle(name: str, connect_client) -> dict[str, str]:
     if name == "vip-plumber-test":
         r_versions = connect_client.r_versions()
         if not r_versions:
-            attest.not_applicable("No R versions available on Connect — cannot deploy Plumber")
+            attest.unproven("No R versions available on Connect — cannot deploy Plumber")
         manifest = json.loads(
             (pathlib.Path(__file__).parent / "plumber_manifest.json").read_text(encoding="utf-8")
         )
@@ -230,7 +224,7 @@ def _get_bundle(name: str, connect_client) -> dict[str, str]:
     if name == "vip-shiny-test":
         r_versions = connect_client.r_versions()
         if not r_versions:
-            attest.not_applicable("No R versions available on Connect — cannot deploy Shiny")
+            attest.unproven("No R versions available on Connect — cannot deploy Shiny")
         return build_shiny_bundle_files(r_versions)
 
     if name == "vip-dash-test":
@@ -261,7 +255,7 @@ def _get_bundle(name: str, connect_client) -> dict[str, str]:
     if name == "vip-rmarkdown-test":
         r_versions = connect_client.r_versions()
         if not r_versions:
-            attest.not_applicable("No R versions available on Connect — cannot deploy R Markdown")
+            attest.unproven("No R versions available on Connect — cannot deploy R Markdown")
         # Use the pre-built manifest with the full transitive dependency closure
         # (rmarkdown → knitr → evaluate/highr/xfun/yaml, bslib, stringr, etc.).
         # An incomplete ``packages`` block causes packrat-restore to fail with
@@ -362,7 +356,10 @@ def _get_bundle(name: str, connect_client) -> dict[str, str]:
                 "def root():\n"
                 '    return {"message": "VIP fastapi OK"}\n'
             ),
-            "requirements.txt": "fastapi\nuvicorn\n",
+            # opentelemetry-api 1.46.0 changed get_logger(), and fastapi 0.165.1's
+            # telemetry middleware then answers every request with a 500. Drop the
+            # cap once a fastapi release supports 1.46.
+            "requirements.txt": "fastapi\nuvicorn\nopentelemetry-api<1.46\n",
             "manifest.json": json.dumps(
                 {
                     "version": 1,
@@ -544,7 +541,7 @@ def wait_for_deploy(connect_client, deploy_state, vip_config, record_property):
             f"content={deploy_state.get('name', 'unknown')} "
             f"code={matched_code} host={matched_host}",
         )
-        print(
+        info(
             f">>> {deploy_state.get('name', 'deploy')}: packrat restore hit a transient "
             f"connection failure ({matched_code} against {matched_host}); retrying the "
             "deploy once before failing the suite (vip#553)."

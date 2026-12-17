@@ -12,8 +12,9 @@ when a 200 is explicitly returned without usable content.
 
 from __future__ import annotations
 
-import pytest
 from pytest_bdd import given, scenario, then, when
+
+from vip import attest
 
 
 @scenario("test_binary_packages.feature", "CRAN Windows binaries are served")
@@ -76,10 +77,10 @@ def pm_running(pm_client):
 def request_windows_binary_index(pm_client):
     repo = _find_cran_repo(pm_client)
     if repo is None:
-        pytest.skip("No CRAN repository configured in Package Manager")
+        attest.not_applicable("No CRAN repository configured in Package Manager")
     found, status = pm_client.cran_windows_binary_index_reachable(repo)
     if not found and status == 404:
-        pytest.skip(
+        attest.unproven(
             f"Windows binary PACKAGES index not found for repo {repo!r} — "
             "binary packages may not be synced for this platform"
         )
@@ -93,10 +94,10 @@ def request_windows_binary_index(pm_client):
 def request_macos_binary_index(pm_client):
     repo = _find_cran_repo(pm_client)
     if repo is None:
-        pytest.skip("No CRAN repository configured in Package Manager")
+        attest.not_applicable("No CRAN repository configured in Package Manager")
     found, status = pm_client.cran_macos_binary_index_reachable(repo)
     if not found and status == 404:
-        pytest.skip(
+        attest.unproven(
             f"macOS binary PACKAGES index not found for repo {repo!r} — "
             "binary packages may not be synced for this platform"
         )
@@ -110,10 +111,10 @@ def request_macos_binary_index(pm_client):
 def request_linux_binary_index(pm_client):
     repo = _find_cran_repo(pm_client)
     if repo is None:
-        pytest.skip("No CRAN repository configured in Package Manager")
+        attest.not_applicable("No CRAN repository configured in Package Manager")
     found, status = pm_client.cran_linux_binary_index_reachable(repo)
     if not found and status == 404:
-        pytest.skip(
+        attest.unproven(
             f"Linux binary PACKAGES index not found for repo {repo!r} — "
             "binary packages may not be synced for this platform"
         )
@@ -127,10 +128,10 @@ def request_linux_binary_index(pm_client):
 def check_pypi_wheels(pm_client):
     repo = _find_pypi_repo(pm_client)
     if repo is None:
-        pytest.skip("No PyPI repository configured in Package Manager")
+        attest.not_applicable("No PyPI repository configured in Package Manager")
     found, status = pm_client.pypi_wheel_available(repo, "numpy")
     if not found and status == 404:
-        pytest.skip(
+        attest.unproven(
             f"PyPI simple index not found for 'numpy' in repo {repo!r} — PyPI may not be synced yet"
         )
     # A 200 index with no wheels is a failure, not a skip: 'numpy' always ships

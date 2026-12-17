@@ -20,12 +20,12 @@ from typing import NoReturn
 from urllib.parse import urlparse, urlunparse
 
 import pytest
-from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pytest_bdd import given, scenario, then, when
 
 from vip import attest
+from vip.clients.workbench_pages import Homepage, NewSessionDialog, dismiss_new_session_dialog
 from vip.timeouts import timeout_scale
 from vip_tests.workbench.conftest import (
     TIMEOUT_DIALOG,
@@ -36,12 +36,8 @@ from vip_tests.workbench.conftest import (
     workbench_login,
 )
 from vip_tests.workbench.exec import ExecError, ensure_positron_console, file_exists, terminal_run
-from vip_tests.workbench.pages import (
-    Homepage,
-    NewSessionDialog,
-    RStudioSession,
-    VSCodeSession,
-)
+from vip_tests.workbench.naming import current_worker_id
+from vip_tests.workbench.pages import RStudioSession, VSCodeSession
 
 pytestmark = pytest.mark.order(60)
 
@@ -219,7 +215,7 @@ def git_config_available(vip_config):
         # git_test with a default (anonymous clone of a public repo) when the
         # [workbench.git_test] block is absent, so this should rarely fire —
         # it only guards direct construction of WorkbenchConfig (e.g. tests).
-        pytest.skip(
+        attest.not_applicable(
             "Git test config is not configured. "
             "Cloning a public repo needs only clone_url and auth_method='none' "
             "in a [workbench.git_test] block of vip.toml (no token required). "
@@ -227,24 +223,24 @@ def git_config_available(vip_config):
             "with VIP_GIT_TOKEN set in the environment."
         )
     if cfg.auth_method not in ("https-token", "none"):
-        pytest.skip(
+        attest.unproven(
             f"workbench.git_test.auth_method={cfg.auth_method!r} is not supported. "
             "Supported values: 'https-token', 'none'."
         )
     if not cfg.clone_url:
-        pytest.skip(
+        attest.not_applicable(
             "workbench.git_test.clone_url is empty. "
             "Set clone_url in the [workbench.git_test] block of vip.toml — "
             "a public repo needs only clone_url with auth_method='none' (no token)."
         )
     if _urlparse(cfg.clone_url).scheme != "https":
-        pytest.skip(
+        attest.unproven(
             f"workbench.git_test.clone_url scheme is not https: {cfg.clone_url!r}. "
             "Git test scenarios require an https:// clone URL "
             "(token injection for auth_method='https-token' relies on it)."
         )
     if cfg.auth_method == "https-token" and not cfg.token:
-        pytest.skip(
+        attest.unproven(
             "VIP_GIT_TOKEN is not set. "
             "Export VIP_GIT_TOKEN=<personal-access-token> before running Git test scenarios, "
             "or set auth_method='none' for an anonymous public-repo clone."
@@ -256,7 +252,7 @@ def git_config_available(vip_config):
 def git_config_supports_pushing(git_cfg):
     """Skip write scenarios under anonymous (read-only) auth."""
     if git_cfg.auth_method == "none":
-        pytest.skip(
+        attest.not_applicable(
             "workbench.git_test.auth_method='none' is anonymous (read-only). "
             "Push/commit scenarios require auth_method='https-token' with VIP_GIT_TOKEN set."
         )
@@ -304,16 +300,8 @@ def _start_session(page: Page, ide_name: str, session_name: str) -> None:
 
 def _cancel_dialog_and_skip(page: Page, reason: str) -> NoReturn:
     """Best-effort cancel the New Session dialog, then skip."""
-    try:
-        cancel = page.locator(NewSessionDialog.CANCEL_BUTTON)
-        if cancel.count() > 0:
-            try:
-                cancel.click(timeout=TIMEOUT_QUICK)
-            except (PlaywrightTimeoutError, PlaywrightError):
-                pass
-    except (PlaywrightTimeoutError, PlaywrightError):
-        pass
-    pytest.skip(reason)
+    dismiss_new_session_dialog(page)
+    attest.not_applicable(reason)
 
 
 def _launch_and_join(page: Page, ide_name: str, git_session_ctx: dict) -> None:
@@ -336,7 +324,7 @@ def launch_rstudio(page: Page, git_session_ctx: dict):
     try:
         page.locator(RStudioSession.CONTAINER).wait_for(state="visible", timeout=_TIMEOUT_IDE_READY)
     except PlaywrightTimeoutError:
-        pytest.skip(
+        attest.not_applicable(
             "RStudio did not load within timeout — "
             "the IDE may not be installed on this Workbench instance"
         )
@@ -348,7 +336,7 @@ def launch_vscode(page: Page, git_session_ctx: dict):
     try:
         page.locator(VSCodeSession.WORKBENCH).wait_for(state="visible", timeout=_TIMEOUT_IDE_READY)
     except PlaywrightTimeoutError:
-        pytest.skip(
+        attest.not_applicable(
             "VS Code did not load within timeout — "
             "the IDE may not be installed on this Workbench instance"
         )
@@ -377,16 +365,27 @@ def _do_clone(
     git_cfg,
     readback_lang: str,
     *,
-    workdir: str = "/tmp",
+    workdir: str | None = None,
 ) -> str:
-    """Run ``git clone`` in the IDE terminal and return the cloned directory path."""
+    """Run ``git clone`` in the IDE terminal and return the cloned directory path.
+
+    Defaults to ``/tmp/vip_git_<worker>`` so parallel workers, which may be different
+    users, never remove or clone over each other's checkout. The command stops unless
+    *workdir* is a real directory this user owns, so another user who pre-creates that
+    predictable path (say, as a symlink into the test account's home) can't aim ``rm -rf``
+    at it; /tmp's sticky bit then keeps anyone else from swapping it out.
+    """
+    if workdir is None:
+        workdir = f"/tmp/vip_git_{current_worker_id()}"
     auth_url = _inject_token_into_url(git_cfg.clone_url, git_cfg.token)
     repo_dir = _repo_dir_from_url(git_cfg.clone_url)
     clone_dir = f"{workdir}/{repo_dir}"
+    q_workdir = shlex.quote(workdir)
 
     terminal_run(
         page,
-        f"rm -rf {shlex.quote(clone_dir)} && cd {shlex.quote(workdir)} && "
+        f"mkdir -p {q_workdir} && test ! -L {q_workdir} && test -O {q_workdir} && "
+        f"chmod 700 {q_workdir} && rm -rf {shlex.quote(clone_dir)} && cd {q_workdir} && "
         f"GIT_TERMINAL_PROMPT=0 git clone {shlex.quote(auth_url)}",
         timeout=_TIMEOUT_GIT_NETWORK,
         readback_lang=readback_lang,

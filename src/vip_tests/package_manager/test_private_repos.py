@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
 from pytest_bdd import given, scenario, then, when
+
+from vip import attest
 
 
 @scenario("test_private_repos.feature", "Private repositories are reachable")
@@ -24,7 +25,7 @@ def private_repos_configured(pm_client):
         r for r in repos if r.get("private", False) or "internal" in r.get("name", "").lower()
     ]
     if not private:
-        pytest.skip("No private repositories configured")
+        attest.not_applicable("No private repositories configured")
     return private
 
 

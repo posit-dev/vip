@@ -8,9 +8,10 @@ import tomllib
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from importlib.util import find_spec
 from pathlib import Path
+from typing import Any
 
-import vip_tests
 from vip import __version__
 
 VALID_FORMATS = frozenset({"json", "junit", "sarif"})
@@ -127,6 +128,17 @@ class ProductInfo:
 
 
 @dataclass
+class CapabilityResult:
+    """One declared capability and whether the run proved it (see ``vip.capabilities``)."""
+
+    id: str = ""
+    label: str = ""
+    product: str = ""
+    status: str = ""
+    checks: list[str] = field(default_factory=list)
+
+
+@dataclass
 class ReportData:
     """The whole content of one VIP run's ``results.json``: products, results, provenance.
 
@@ -141,6 +153,8 @@ class ReportData:
     exit_status: int = 0
     products: list[ProductInfo] = field(default_factory=list)
     results: list[TestResult] = field(default_factory=list)
+    # Empty for a results.json written before capability attestation existed.
+    capabilities: list[CapabilityResult] = field(default_factory=list)
     # Provenance: what produced this report, so a customer archiving it as
     # evidence can tell which VIP version ran, how long it took, and whether
     # it was a full or `--basic` run. All default to None/unset rather than a
@@ -253,6 +267,16 @@ def load_results(path: str | Path) -> ReportData:
         exit_status=raw.get("exit_status", 0),
         products=products,
         results=results,
+        capabilities=[
+            CapabilityResult(
+                id=c.get("id", ""),
+                label=c.get("label", ""),
+                product=c.get("product", ""),
+                status=c.get("status", ""),
+                checks=list(c.get("checks", [])),
+            )
+            for c in raw.get("capabilities", [])
+        ],
         vip_version=raw.get("vip_version"),
         run_duration_seconds=raw.get("run_duration_seconds"),
         python_version=raw.get("python_version"),
@@ -314,6 +338,11 @@ def write_junit_xml(data: ReportData, path: str | Path) -> None:
         skipped=str(data.skipped),
         time=f"{sum(r.duration for r in data.results):.3f}",
     )
+    # The same value is in results.json, so a reader can tell that the two
+    # files are from one run.
+    if data.generated_at:
+        properties = ET.SubElement(suite, "properties")
+        ET.SubElement(properties, "property", name="generated_at", value=data.generated_at)
     for r in data.results:
         case = ET.SubElement(
             suite,
@@ -384,22 +413,25 @@ def write_sarif(data: ReportData, path: str | Path) -> None:
             }
         )
 
+    run: dict[str, Any] = {
+        "tool": {
+            "driver": {
+                "name": "vip",
+                "version": __version__,
+                "informationUri": "https://github.com/posit-dev/vip",
+                "rules": list(rules.values()),
+            }
+        },
+        "results": results,
+    }
+    # The same value is in results.json, so a reader can tell that the two
+    # files are from one run.
+    if data.generated_at:
+        run["properties"] = {"generated_at": data.generated_at}
     doc = {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
-        "runs": [
-            {
-                "tool": {
-                    "driver": {
-                        "name": "vip",
-                        "version": __version__,
-                        "informationUri": "https://github.com/posit-dev/vip",
-                        "rules": list(rules.values()),
-                    }
-                },
-                "results": results,
-            }
-        ],
+        "runs": [run],
     }
 
     p = Path(path)
@@ -412,7 +444,8 @@ def _installed_vip_tests_dir() -> Path | None:
 
     ``None`` if its location can't be resolved.
     """
-    location = getattr(vip_tests, "__file__", None)
+    spec = find_spec("vip_tests")
+    location = spec.origin if spec else None
     return Path(location).resolve().parent if location else None
 
 

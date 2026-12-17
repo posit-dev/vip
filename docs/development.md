@@ -43,7 +43,14 @@ uv run --extra dev ruff format .         # reformat
 ```
 
 Ruff's rule set is the `select` list in `pyproject.toml` under
-`[tool.ruff.lint]`; line length is 100.
+`[tool.ruff.lint]`; line length is 100. The set includes `T201`, so `print()` is a
+lint error: write through `vip.output` instead (`out()` for stdout results,
+`info()`/`warn()`/`error()`/`debug()` for stderr; see "Output" in `AGENTS.md`).
+
+`TRY003`, `EM101` and `EM102` are deliberately not enabled (#735). `VipError`
+subclasses are categories with exit codes, and each raise site carries its own
+user-facing message, so passing the message at the call site is the intended
+pattern.
 
 ### Pre-commit hooks (optional)
 
@@ -76,6 +83,12 @@ just typecheck
 # src/vip_tests/ and selftests/, not just src/vip/.
 uv run --all-extras mypy src/vip src/vip_tests selftests
 ```
+
+## Coverage
+
+Selftest coverage is measured with `just coverage` (`coverage erase`, `coverage run -m pytest selftests/`, `coverage combine`, `coverage report`), and CI's selftest step runs the same commands. `coverage` ships with `pytest-cov` in the dev extra. `[tool.coverage.report] fail_under` in `pyproject.toml` is the floor: `coverage report` exits non-zero below it, so the number can only go up. Raise it when you add tests that move the total up. `src/vip/load_users.py` is omitted via `[tool.coverage.report] omit` (opt-in, locust-backed load generation).
+
+Use `coverage run -m pytest` rather than `pytest --cov`: the vip pytest plugin imports `config.py`, `idp.py` and others at startup, before pytest-cov begins measuring, so under `--cov` their `class`/`def`/import lines always show as missed. The xdist workers are subprocesses, so `[tool.coverage.run]` sets `patch = ["subprocess"]` and `parallel = true`, which is why `coverage combine` runs before the report.
 
 ## The lockfile
 
@@ -162,8 +175,9 @@ The tag push triggers two workflows:
   published package by installing `posit-vip==<version>` from PyPI and running
   `vip --version`.
 - `docker.yml` -- builds and pushes the container image to
-  `ghcr.io/posit-dev/vip`, then pulls the pushed tag back and runs `vip version`
-  as a sanity check.
+  `ghcr.io/posit-dev/vip` for `linux/amd64` and `linux/arm64` (arm64 under
+  QEMU emulation), then pulls the pushed tag back for each platform and runs
+  `vip version` as a sanity check.
 
 ### Versioning and the release cadence
 

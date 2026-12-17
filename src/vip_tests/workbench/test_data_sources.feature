@@ -4,6 +4,7 @@ Feature: Workbench external data sources
   I want to verify that external data sources are accessible from Workbench
   So that users can connect to databases and services from their sessions
 
+  @proves_workbench_data_sources
   Scenario: External data sources are reachable from Workbench
     Given Workbench is accessible at the configured URL
     And external data sources are configured in vip.toml

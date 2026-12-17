@@ -29,3 +29,7 @@ _version_na_key = pytest.StashKey[bool]()
 # ultimately writes results.json.
 _session_start_key = pytest.StashKey[float]()
 _scenario_stash_key = pytest.StashKey[dict[str, str | None]]()
+# Capability ids with at least one tagged scenario in the final selection, so a
+# selected check that never ran (fail-fast, interrupted run) reads as unproven
+# rather than not checked. Unioned from every xdist worker on the controller.
+_selected_capabilities_key = pytest.StashKey[set[str]]()

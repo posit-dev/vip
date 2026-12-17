@@ -2,20 +2,45 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 
 from vip.auth import AuthConfigError
-from vip.totp import ENV_VAR, validate_secret
+from vip.totp import ENV_VAR, seconds_until_next_window, validate_secret
+
+
+class TestSecondsUntilNextWindow:
+    def test_counts_down_to_the_next_30s_boundary(self):
+        with patch("vip.totp.time.time", return_value=1005.0):
+            assert seconds_until_next_window() == pytest.approx(15.0)
+
+    def test_a_fresh_window_has_the_full_period_left(self):
+        with patch("vip.totp.time.time", return_value=990.0):
+            assert seconds_until_next_window() == pytest.approx(30.0)
 
 
 class TestValidateSecret:
     def test_valid_base32_passes(self):
-        # Canonical pyotp example seed, valid base32.
-        validate_secret("JBSWY3DPEHPK3PXP")
+        # 32 base32 characters decode to 160 bits.
+        validate_secret("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
 
     def test_invalid_base32_raises_auth_config_error(self):
         with pytest.raises(AuthConfigError, match=ENV_VAR):
             validate_secret("not-valid-base32-!!!")
+
+    def test_80_bit_seed_is_rejected_with_actionable_message(self):
+        # 16 base32 characters decode to 80 bits; vip's floor is 112 whatever pyotp allows.
+        with pytest.raises(AuthConfigError) as exc_info:
+            validate_secret("JBSWY3DPEHPK3PXP")
+        message = str(exc_info.value)
+        assert "VIP_TEST_TOTP_SECRET" in message
+        assert "at least 112 bits" in message
+        assert "23 base32 characters" in message
+
+    def test_112_bit_seed_passes(self):
+        # 23 base32 characters decode to 14 bytes, exactly 112 bits.
+        validate_secret("JBSWY3DPEHPK3PXPJBSWY3D")
 
     def test_empty_string_raises(self):
         with pytest.raises(AuthConfigError, match=ENV_VAR):
@@ -24,7 +49,7 @@ class TestValidateSecret:
 
 class TestGetCode:
     def test_env_set_returns_generated_code(self, monkeypatch):
-        monkeypatch.setenv(ENV_VAR, "JBSWY3DPEHPK3PXP")
+        monkeypatch.setenv(ENV_VAR, "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
 
         # input() must not be called when env is set.
         monkeypatch.setattr(
@@ -42,7 +67,7 @@ class TestGetCode:
         """Code returned must match pyotp.TOTP(seed).now() for the same instant."""
         import pyotp
 
-        seed = "JBSWY3DPEHPK3PXP"
+        seed = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
         monkeypatch.setenv(ENV_VAR, seed)
 
         from vip.totp import get_code

@@ -69,32 +69,12 @@ jobs:
       # are immediately visible on the Actions run page.
       - name: Check for license errors
         if: failure() && steps.connect.outcome == 'failure'
-        run: |
-          # Find the Connect container even if with-connect failed partway.
-          # `ancestor` needs the tag: a tagless value normalizes to `:latest`
-          # and never matches a container started from a pinned version.
-          CID=$(docker ps -aq --filter "ancestor=${CONNECT_IMAGE}" | head -1)
-          if [ -z "${CID}" ]; then
-            echo "::error title=Connect Startup Failed::Connect container not found. The with-connect action failed before creating a container."
-            exit 1
-          fi
-          LOGS=$(docker logs "${CID}" 2>&1 || true)
-          LICENSE_MSG=$(echo "${LOGS}" | grep -i "license" | grep -iE "expired|invalid|unable" | head -1 || true)
-          if [ -n "${LICENSE_MSG}" ]; then
-            echo "::error title=License Error::${LICENSE_MSG}"
-            {
-              echo "## License Error"
-              echo ""
-              echo "The Connect license key is expired or invalid. Update the \`CONNECT_LICENSE\` repository secret."
-              echo ""
-              echo '```'
-              echo "${LICENSE_MSG}"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "::error title=Connect Startup Failed::Connect failed to start. Check the 'Start Connect' step logs for details."
-          fi
-          exit 1
+        uses: ./.github/actions/check-license-errors
+        with:
+          product: Connect
+          secret-name: CONNECT_LICENSE
+          image: ${{ env.CONNECT_IMAGE }}
+          error-pattern: expired|invalid|unable
 
       # The posit Connect images ship a slim system-library set and no longer
       # carry libsodium, which plumber Imports via the sodium package. See the
@@ -111,41 +91,12 @@ jobs:
         id: version
         env:
           VIP_CONNECT_API_KEY: ${{ steps.connect.outputs.CONNECT_API_KEY }}
-        run: |
-          RESOLVED=0
-          for i in $(seq 1 60); do
-            RESPONSE=$(curl -sf --connect-timeout 5 --max-time 15 \
-              -H "Authorization: Key ${VIP_CONNECT_API_KEY}" \
-              "${{ steps.connect.outputs.CONNECT_SERVER }}/__api__/server_settings") && { RESOLVED=1; break; }
-            if [ "${i}" -lt 60 ]; then
-              echo "Attempt ${i}: server_settings not reachable yet, retrying..."
-              sleep 2
-            fi
-          done
-          if [ "${RESOLVED}" != "1" ]; then
-            echo "ERROR: server_settings did not become reachable after 60 attempts"
-            exit 1
-          fi
-          echo "server_settings reachable (attempt ${i})"
-          VERSION=$(echo "${RESPONSE}" | jq -r '.version')
-          if [ -z "${VERSION}" ] || [ "${VERSION}" = "null" ]; then
-            echo "ERROR: Could not resolve Connect version from server_settings"
-            echo "Response body: ${RESPONSE}"
-            exit 1
-          fi
-          echo "Resolved Connect version: ${VERSION}"
-          echo "resolved=${VERSION}" >> "$GITHUB_OUTPUT"
+          CONNECT_SERVER: ${{ steps.connect.outputs.CONNECT_SERVER }}
+        run: bash scripts/ci/resolve-connect-version.sh
 
       # Set up Python and install VIP
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
-        with:
-          enable-cache: true
-
-      - name: Install dependencies
-        run: uv sync --frozen
-
-      - name: Install Playwright browsers
-        run: uv run vip install --skip-system
+      - name: Set up VIP
+        uses: ./.github/actions/setup-vip
 
       # Run the full Connect category. --api-auth selects every API-key
       # scenario (the bootstrap admin key from with-connect) and skips the
@@ -178,56 +129,22 @@ jobs:
             results.json
           if-no-files-found: ignore
 
-      # Write a rich job summary with test details and emoji
       - name: Write workflow summary
         if: always()
-        run: |
-          RESOLVED="${{ steps.version.outputs.resolved }}"
-          CONNECT_URL="${{ steps.connect.outputs.CONNECT_SERVER }}"
-          REQUESTED="${{ matrix.connect-version }}"
-          RUN_DATE=$(date -u '+%Y-%m-%d %H:%M UTC')
-          {
-            echo "## 🔗 Connect Integration Tests — v${RESOLVED}"
-            echo ""
-            echo "| | |"
-            echo "|---|---|"
-            echo "| 🏷️ **Requested version** | \`${REQUESTED}\` |"
-            echo "| ✅ **Resolved version** | \`${RESOLVED}\` |"
-            echo "| 🌐 **Connect URL** | \`${CONNECT_URL}\` |"
-            echo "| 📅 **Run date** | ${RUN_DATE} |"
-            echo ""
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ -f connect-results.xml ]; then
-            TESTS=$(grep -oP '(?<=tests=")[^"]+' connect-results.xml | head -1 || echo 0)
-            FAILURES=$(grep -oP '(?<=failures=")[^"]+' connect-results.xml | head -1 || echo 0)
-            ERRORS=$(grep -oP '(?<=errors=")[^"]+' connect-results.xml | head -1 || echo 0)
-            SKIPPED=$(grep -oP '(?<=skipped=")[^"]+' connect-results.xml | head -1 || echo 0)
-            TESTS=${TESTS:-0}; FAILURES=${FAILURES:-0}; ERRORS=${ERRORS:-0}; SKIPPED=${SKIPPED:-0}
-            PASSED=$(( TESTS - FAILURES - ERRORS - SKIPPED ))
-            {
-              echo "### 📊 Test Results"
-              echo ""
-              echo "| Result | Count |"
-              echo "|--------|-------|"
-              echo "| ✅ Passed | ${PASSED} |"
-              echo "| ❌ Failed | ${FAILURES:-0} |"
-              echo "| ⚠️ Errors | ${ERRORS:-0} |"
-              echo "| ⏭️ Skipped | ${SKIPPED:-0} |"
-              echo "| 📝 **Total** | **${TESTS:-0}** |"
-              echo ""
-              if [ "${FAILURES:-0}" = "0" ] && [ "${ERRORS:-0}" = "0" ]; then
-                echo "🎉 **All tests passed!**"
-              else
-                echo "💥 **Some tests failed — check the logs for details.**"
-              fi
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "> ⚠️ Test results file not found — tests may have been skipped." >> "$GITHUB_STEP_SUMMARY"
-          fi
+        uses: ./.github/actions/write-smoke-summary
+        with:
+          product: Connect
+          title: 🔗 Connect Integration Tests
+          requested-version: ${{ matrix.connect-version }}
+          resolved-version: ${{ steps.version.outputs.resolved }}
+          url: ${{ steps.connect.outputs.CONNECT_SERVER }}
+          results-file: connect-results.xml
 
       # Stop Connect
+      # An empty stop input puts with-connect in start mode, so skip this when
+      # Start Connect failed before creating a container.
       - name: Stop Connect
-        if: always()
+        if: always() && steps.connect.outputs.CONTAINER_ID != ''
         uses: posit-dev/with-connect@4f26a6a301716789d6451cc3afd878afdd52189b # main
         with:
           stop: ${{ steps.connect.outputs.CONTAINER_ID }}
@@ -240,7 +157,7 @@ jobs:
     if: ${{ failure() }}
     steps:
       - name: Notify Slack
-        uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
           webhook: ${{ secrets.SLACK_WEBHOOK_CONNECT_CI }}
           webhook-type: incoming-webhook

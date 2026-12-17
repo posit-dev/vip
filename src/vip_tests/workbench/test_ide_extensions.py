@@ -18,11 +18,12 @@ from pathlib import Path
 from typing import NoReturn
 
 import pytest
-from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pytest_bdd import given, scenario, then, when
 
+from vip import attest
+from vip.clients.workbench_pages import Homepage, NewSessionDialog, dismiss_new_session_dialog
 from vip.config import VIPConfig
 from vip_tests.workbench.conftest import (
     _IDE_MARKERS,
@@ -38,13 +39,7 @@ from vip_tests.workbench.conftest import (
     unique_session_name,
     workbench_login,
 )
-from vip_tests.workbench.pages import (
-    Homepage,
-    JupyterLabSession,
-    NewSessionDialog,
-    PositronSession,
-    VSCodeSession,
-)
+from vip_tests.workbench.pages import JupyterLabSession, PositronSession, VSCodeSession
 
 pytestmark = pytest.mark.order(90)
 
@@ -83,7 +78,7 @@ def _skip_if_ide_launch_did_not_pass(request: pytest.FixtureRequest) -> None:
     ``_ide_extension_skip_reason`` (see its docstring for the "absence means
     run" rule this depends on). Extension scenarios that launch a session
     already rediscover an unavailable IDE the expensive way -- launching and
-    waiting out ``TIMEOUT_SESSION_START`` (~90s) before
+    waiting out ``TIMEOUT_SESSION_START`` (~180s) before
     ``_dismiss_dialog_and_skip`` gives up -- so skipping immediately when the
     launch test already found (and recorded) that outcome avoids paying that
     cost twice.
@@ -103,7 +98,9 @@ def _skip_if_ide_launch_did_not_pass(request: pytest.FixtureRequest) -> None:
     outcomes = request.config.stash.get(_ide_launch_outcome_key, {})
     reason = _ide_extension_skip_reason(ide, outcomes.get(ide))
     if reason is not None:
-        pytest.skip(reason)
+        if outcomes.get(ide) == "skipped":
+            attest.not_applicable(reason)
+        attest.unproven(reason)
 
 
 # ---------------------------------------------------------------------------
@@ -225,16 +222,8 @@ def _start_session(page: Page, ide_type: str, session_name: str) -> None:
 
 def _dismiss_dialog_and_skip(page: Page, reason: str) -> NoReturn:
     """Best-effort cancel of the New Session dialog, then pytest.skip."""
-    try:
-        cancel = page.locator(NewSessionDialog.CANCEL_BUTTON)
-        if cancel.count() > 0:
-            try:
-                cancel.click(timeout=TIMEOUT_QUICK)
-            except (PlaywrightTimeoutError, PlaywrightError):
-                pass
-    except (PlaywrightTimeoutError, PlaywrightError):
-        pass
-    pytest.skip(reason)
+    dismiss_new_session_dialog(page)
+    attest.not_applicable(reason)
 
 
 @then("the session transitions to Active state")
@@ -259,7 +248,7 @@ def _expect_ide_or_skip(
     try:
         page.locator(locator_str).wait_for(state="visible", timeout=effective_timeout)
     except PlaywrightTimeoutError as exc:
-        pytest.skip(
+        attest.not_applicable(
             f"{ide_name} did not load within timeout — "
             f"the IDE may not be installed on this Workbench instance ({exc})"
         )
@@ -394,7 +383,7 @@ def jupyterlab_configured_extensions(page: Page, vip_config: VIPConfig):
 
     ext_tab = page.locator(JupyterLabSession.EXTENSION_MANAGER_TAB)
     if ext_tab.count() == 0:
-        pytest.skip(
+        attest.unproven(
             "JupyterLab Extension Manager is not available in this deployment. "
             "Cannot verify configured extensions."
         )

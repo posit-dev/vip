@@ -14,7 +14,15 @@ call site, and its case-insensitive-scheme round trip into that helper.
 
 from __future__ import annotations
 
-from vip_tests.helpers import pm_url_in_log_lines, pm_url_matches_repo_urls
+import httpx
+import pytest
+
+from vip_tests.helpers import (
+    _extract_host_port,
+    pm_url_in_log_lines,
+    pm_url_matches_repo_urls,
+    rejected_plaintext_on_tls,
+)
 from vip_tests.workbench.conftest import extract_repo_urls
 
 
@@ -115,3 +123,49 @@ def test_extract_repo_urls_feeds_a_mixed_case_scheme_through_to_a_match():
     output = '[1] "HTTPS://packagemanager01.example.com/cran/latest"'
     urls = extract_repo_urls(output)
     assert pm_url_matches_repo_urls("https://packagemanager01.example.com/cran/latest", urls)
+
+
+# ---------------------------------------------------------------------------
+# rejected_plaintext_on_tls
+# ---------------------------------------------------------------------------
+
+# Bodies captured from real servers: Go 1.24 net/http (what Connect and Package
+# Manager serve TLS with) and nginx 1.30.8, each with TLS on one port and a
+# plaintext request sent to it.
+_GO_TLS_REJECTION = b"Client sent an HTTP request to an HTTPS server.\n"
+_NGINX_TLS_REJECTION = (
+    b"<html>\r\n<head><title>400 The plain HTTP request was sent to HTTPS port</title></head>\r\n"
+    b"<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n"
+    b"<center>The plain HTTP request was sent to HTTPS port</center>\r\n"
+    b"<hr><center>nginx/1.30.8</center>\r\n</body>\r\n</html>\r\n"
+)
+
+
+@pytest.mark.parametrize("body", [_GO_TLS_REJECTION, _NGINX_TLS_REJECTION], ids=["go", "nginx"])
+def test_rejected_plaintext_on_tls_matches_known_servers(body):
+    assert rejected_plaintext_on_tls(httpx.Response(400, content=body))
+
+
+def test_rejected_plaintext_on_tls_ignores_an_unrelated_400():
+    assert not rejected_plaintext_on_tls(
+        httpx.Response(400, content=b"Bad Request: missing header")
+    )
+
+
+def test_rejected_plaintext_on_tls_requires_a_400():
+    # The signature text alone is not enough: a 200 that happens to contain it
+    # still served content over plaintext.
+    assert not rejected_plaintext_on_tls(httpx.Response(200, content=_GO_TLS_REJECTION))
+
+
+@pytest.mark.parametrize(
+    ("connection_string", "expected"),
+    [
+        ("postgres://u:p@db.example.com:6543/app", ("db.example.com", 6543)),
+        ("postgres://u@db.example.com/app", ("db.example.com", 5432)),
+        ("postgres://u@[2001:db8::1]:6543/app", ("2001:db8::1", 6543)),
+        ("postgres://u@[::1]/app", ("::1", 5432)),
+    ],
+)
+def test_extract_host_port(connection_string, expected):
+    assert _extract_host_port(connection_string, "postgres") == expected

@@ -21,7 +21,9 @@ import pytest
 from playwright.sync_api import Page
 from pytest_bdd import given
 
-from vip.plugin import _auth_session_key
+from vip import attest
+from vip.config import VIPConfig
+from vip.plugin import _auth_session_key, _classify_skip_reason, _extract_skip_reason
 
 # Re-exported for selftests/test_workbench_cleanup.py, which imports it from
 # here (not from vip.workbench_ui directly) to match the pre-move layout.
@@ -29,12 +31,14 @@ from vip.workbench_ui import (
     vip_names_from_select_labels as _vip_names_from_select_labels,
 )
 from vip_tests.connect.bundles import _SHINY_APP_R, _latest_version, manifest_raw_url
+from vip_tests.workbench.barrier import mark_worker_done
 from vip_tests.workbench.capacity import (
     MAX_AUTO_DETECTED_PROFILES,
     ResourceProfileDisabledError,
     _option_is_disabled,
     cap_auto_detected_profiles,
     profile_size_key,
+    select_profile_option,
     submit_new_session_dialog,
 )
 from vip_tests.workbench.cleanup import (
@@ -49,16 +53,23 @@ from vip_tests.workbench.login import (
     _external_idp_host,
     _login_lock_path,
     _silent_sso_signin,
+    assert_wrong_password_rejected,
+    has_shared_auth_session,
+    native_form_provider,
     oidc_login_lock,
+    restore_session_after_signout,
     restore_shared_session,
+    starts_signed_out,
     workbench_login,
 )
 from vip_tests.workbench.naming import (
     capacity_session_prefix,
     current_worker_id,
     k8s_session_prefix,
+    per_worker_users_enabled,
     unique_session_name,
     vip_session_prefix,
+    worker_username,
 )
 from vip_tests.workbench.sessions import (
     _navigated_into_session,
@@ -67,11 +78,13 @@ from vip_tests.workbench.sessions import (
     _skip_workbench_session_unproven,
     _workbench_session_skip_message,
     assert_homepage_loaded,
+    assert_signed_out,
     format_capacity_failure,
     join_session,
     raise_if_session_failed,
     wait_for_session_active,
     wait_for_session_suspended,
+    wait_for_vscode_load,
 )
 from vip_tests.workbench.timeouts import (
     TERMINAL_SESSION_FAILURE_STATES,
@@ -115,6 +128,9 @@ __all__ = [
     "_wb_cleanup_state",
     "_workbench_session_skip_message",
     "assert_homepage_loaded",
+    "assert_signed_out",
+    "assert_wrong_password_rejected",
+    "native_form_provider",
     "cap_auto_detected_profiles",
     "capacity_session_prefix",
     "current_worker_id",
@@ -123,14 +139,19 @@ __all__ = [
     "k8s_session_prefix",
     "oidc_login_lock",
     "profile_size_key",
+    "select_profile_option",
     "quit_owned_sessions_via_page",
     "submit_new_session_dialog",
     "raise_if_session_failed",
     "restore_shared_session",
+    "restore_session_after_signout",
+    "has_shared_auth_session",
     "unique_session_name",
     "vip_session_prefix",
     "wait_for_session_active",
     "wait_for_session_suspended",
+    "wait_for_vscode_load",
+    "starts_signed_out",
     "workbench_login",
 ]
 
@@ -147,11 +168,12 @@ _IDE_DISPLAY_NAMES: dict[str, str] = {
     "positron": "Positron",
 }
 
-# Records each IDE's test_ide_launch.py outcome ("passed" / "failed" / "skipped")
+# Records each IDE's test_ide_launch.py outcome ("passed" / "failed" / "skipped" /
+# "unproven" -- a skip made with attest.unproven, kept apart from a not-applicable skip)
 # so test_ide_extensions.py can skip the extension checks for an IDE whose
 # launch test did not pass, instead of rediscovering "this IDE isn't
 # available" the expensive way -- launching a session and timing out after
-# TIMEOUT_SESSION_START (~90s). See pytest_runtest_makereport below and the
+# TIMEOUT_SESSION_START (~180s). See pytest_runtest_makereport below and the
 # autouse fixture in test_ide_extensions.py (#592).
 _ide_launch_outcome_key = pytest.StashKey[dict[str, str]]()
 
@@ -180,27 +202,37 @@ def _workbench_group_name(ide_markers: set[str], module_stem: str) -> str:
     return f"workbench_{stem}"
 
 
+# Scenarios that end the session other workers share run in a group of their own. xdist queues
+# groups by their first test in collection order, so sharing a group with an early scenario would
+# hand them out at the start of the run; alone, sign-out's order(95) queues it last. Queued last
+# still overlaps the other workers' final groups, so the scenario also waits on barrier.py.
+_OWN_GROUP_SCENARIOS = {"test_workbench_signout": "workbench_signout"}
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """Tell the sign-out barrier this worker is done; trylast so fixtures are torn down first."""
+    mark_worker_done(session.config)
+
+
+@pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(
     config: pytest.Config,
     items: list[pytest.Item],
 ) -> None:
-    """Group Workbench tests for parallel execution when a shared auth session is active.
+    """Group Workbench tests for parallel execution when the run can log in concurrently.
 
-    Under --interactive-auth / --headless-auth all Workbench tests authenticate as the same
-    shared account. Rather than pin them all to one worker (the old serial workaround), we
-    group them so LoadGroupScheduling spreads them across workers: IDE-launch scenarios by
+    That is a shared auth session (--interactive-auth / --headless-auth, whose concurrent SSO
+    round-trips :func:`oidc_login_lock` serializes) or one account per worker
+    (``VIP_TEST_USERNAME_PER_WORKER``, which sidesteps Workbench's per-user sign-in
+    throttle). LoadGroupScheduling then spreads the groups across workers: IDE scenarios by
     IDE (``workbench_ide_<ide>``), everything else by feature module (``workbench_<module>``).
-    The simultaneous-login storm this used to cause is prevented by the cross-worker login
-    lock in :func:`workbench_login` (see :func:`oidc_login_lock`), not by serialization.
 
-    Password / no-auth runs are left untouched: they hit the early return below, so their
-    Workbench items keep the default ``workbench`` group that ``plugin/selection.py``'s
-    :func:`_assign_xdist_group` directory fallback assigns (the module-level ``pytestmark``
-    at the top of this file does not propagate to sibling test modules, so it assigns
-    nothing here).
+    Any other password / no-auth run keeps the single ``workbench`` group that
+    ``plugin/selection.py``'s :func:`_assign_xdist_group` assigns, so one worker signs in as
+    the one account. ``tryfirst`` because xdist reads the groups in its own collection hook.
     """
-    if config.stash.get(_auth_session_key, None) is None:
-        # No shared auth session — password auth or no auth. Keep default parallel behavior.
+    if config.stash.get(_auth_session_key, None) is None and not per_worker_users_enabled():
         return
 
     workbench_dir = Path(__file__).parent
@@ -208,8 +240,9 @@ def pytest_collection_modifyitems(
         item_path = getattr(item, "path", None)
         if item_path is None or not item_path.is_relative_to(workbench_dir):
             continue
+        own_group = _OWN_GROUP_SCENARIOS.get(getattr(item, "originalname", ""))
         ide_markers = {m.name for m in item.iter_markers()} & set(_IDE_MARKERS)
-        group = _workbench_group_name(ide_markers, item_path.stem)
+        group = own_group or _workbench_group_name(ide_markers, item_path.stem)
         # Strip any pre-existing xdist_group marker before adding the hybrid group. No
         # per-test xdist_group marker exists today, so this is a defensive guard: xdist
         # concatenates *all* xdist_group marks on an item (via iter_markers), it does not
@@ -226,10 +259,13 @@ def _record_ide_launch_outcome(outcomes: dict[str, str], ide: str, new_outcome: 
     with "passed" -- a launch that skipped or failed at an earlier phase must
     not look like it passed just because a later phase did. Any other
     transition (first record, or a later phase that is itself non-passed)
-    simply overwrites.
+    simply overwrites. An "unproven" skip is likewise never downgraded to a plain
+    "skipped".
     """
     previous = outcomes.get(ide)
     if previous is not None and previous != "passed" and new_outcome == "passed":
+        return
+    if previous == "unproven" and new_outcome == "skipped":
         return
     outcomes[ide] = new_outcome
 
@@ -275,7 +311,16 @@ def pytest_runtest_makereport(item: pytest.Item, call):
         return
     outcomes = item.config.stash.setdefault(_ide_launch_outcome_key, {})
     for ide in ide_markers:
-        _record_ide_launch_outcome(outcomes, ide, report.outcome)
+        _record_ide_launch_outcome(outcomes, ide, _launch_outcome(report))
+
+
+def _launch_outcome(report: pytest.TestReport) -> str:
+    """Return the report's outcome, or "unproven" for a skip made with ``attest.unproven``."""
+    if report.outcome == "skipped":
+        _, unproven = _classify_skip_reason(_extract_skip_reason(report.longrepr))
+        if unproven:
+            return "unproven"
+    return report.outcome
 
 
 def extract_repo_urls(output: str) -> list[str]:
@@ -288,6 +333,12 @@ def extract_repo_urls(output: str) -> list[str]:
     that comparison unreachable for exactly the input it exists to handle.
     """
     return re.findall(r"https?://[^\s<>\"']+", output, re.IGNORECASE)
+
+
+@pytest.fixture(scope="session")
+def test_username(vip_config: VIPConfig) -> str:
+    """The Workbench test account, one per xdist worker under ``VIP_TEST_USERNAME_PER_WORKER``."""
+    return worker_username(vip_config.auth.username)
 
 
 @pytest.fixture
@@ -389,10 +440,10 @@ def shiny_bundle_spec(connect_client) -> dict[str, str]:
     from vip import __version__
 
     if connect_client is None:
-        pytest.skip("Connect is not configured — cannot build the shared Shiny bundle")
+        attest.not_applicable("Connect is not configured — cannot build the shared Shiny bundle")
     r_versions = connect_client.r_versions()
     if not r_versions:
-        pytest.skip("No R versions available on Connect — cannot build the Shiny bundle")
+        attest.unproven("No R versions available on Connect — cannot build the Shiny bundle")
     return {
         "app_r": _SHINY_APP_R,
         "manifest_url": manifest_raw_url(f"v{__version__}"),

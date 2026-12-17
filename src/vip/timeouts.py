@@ -37,3 +37,12 @@ def timeout_scale() -> float:
 def scaled(value: float) -> float:
     """Multiply a timeout (seconds or milliseconds) by the global scale."""
     return value * timeout_scale()
+
+
+# Playwright timeouts (ms) shared by the Workbench UI helpers and tests, scaled
+# at import time so every importer picks up VIP_TIMEOUT_SCALE.
+TIMEOUT_QUICK = int(5_000 * timeout_scale())
+TIMEOUT_PAGE_LOAD = int(15_000 * timeout_scale())
+# Short window to detect whether an optional confirm/force-quit dialog appeared,
+# so an absent dialog does not cost TIMEOUT_QUICK each iteration.
+TIMEOUT_DIALOG_PROBE = int(1_000 * timeout_scale())

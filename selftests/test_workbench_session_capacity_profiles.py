@@ -162,3 +162,27 @@ def test_launch_session_response_predicate(method, url, expected):
     from vip_tests.workbench.capacity import _is_launch_session_response
 
     assert _is_launch_session_response(_FakeResponse(method, url)) is expected
+
+
+_PROFILE_OPTIONS = [
+    "Extra Small (1 CPU, 1GB RAM)",
+    "Small (1 CPU, 2GB RAM)",
+    "Large (4 CPUs, 16GB RAM)",
+]
+
+
+class TestProfileOptionIndex:
+    def test_the_name_does_not_match_a_longer_name_that_contains_it(self):
+        from vip_tests.workbench.capacity import profile_option_index
+
+        assert profile_option_index(_PROFILE_OPTIONS, "Small") == 1
+
+    def test_the_full_label_matches(self):
+        from vip_tests.workbench.capacity import profile_option_index
+
+        assert profile_option_index(_PROFILE_OPTIONS, "Large (4 CPUs, 16GB RAM)") == 2
+
+    def test_a_profile_that_is_not_offered_matches_nothing(self):
+        from vip_tests.workbench.capacity import profile_option_index
+
+        assert profile_option_index(_PROFILE_OPTIONS[:1], "Small") is None

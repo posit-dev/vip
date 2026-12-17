@@ -39,11 +39,13 @@ from __future__ import annotations
 
 import re
 import ssl
-import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import httpx
+
+from vip.errors import ConfigError
+from vip.output import info
 
 try:
     from httpx._utils import (
@@ -312,13 +314,12 @@ def _promote_http_proxy_to_https(proxy_map: ProxyMap) -> None:
         proxy_map["https://"] = http_proxy
         if not _promotion_notice_emitted:
             _promotion_notice_emitted = True
-            print(
+            info(
                 f">>> Notice: HTTP_PROXY is set ({redact_proxy_url(http_proxy)}) with no "
                 f"HTTPS_PROXY/ALL_PROXY, so VIP is routing https through it via CONNECT "
                 f"(curl and httpx would send https direct). Set HTTPS_PROXY/ALL_PROXY to "
                 f"choose a different gateway, or NO_PROXY for hosts that should be "
                 f"reached directly.",
-                file=sys.stderr,
             )
 
 
@@ -518,10 +519,21 @@ def proxy_for_url(url: str, proxy_map: ProxyMap) -> str | None:
     ``None`` for a bypass pattern). Callers that are not httpx clients — a raw
     socket probe, Playwright — use this to take the *same* network path the API
     clients will, instead of a divergent one.
+
+    Raises :class:`~vip.errors.ConfigError` for a malformed *url*. Returning
+    ``None`` would silently pick the direct path and push the same failure
+    into the request that follows; ``httpx.InvalidURL`` derives from
+    ``Exception``, so callers that only catch ``httpx.HTTPError`` would miss it.
     """
     if not proxy_map:
         return None
-    target = httpx.URL(url)
+    try:
+        target = httpx.URL(url)
+    except httpx.InvalidURL as exc:
+        raise ConfigError(
+            f"{redact_proxy_url(url)!r} is not a valid URL ({exc}). Check --connect-url, "
+            f"--workbench-url, or the url in vip.toml."
+        ) from exc
     # Match httpx exactly: URLPattern sorts ascending with the *most specific*
     # pattern first (a host pattern like ``all://*foo`` has a smaller priority
     # tuple than the catch-all ``all://``), and the first matching pattern wins.

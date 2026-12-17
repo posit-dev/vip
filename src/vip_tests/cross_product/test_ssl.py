@@ -17,6 +17,10 @@ import httpx
 from pytest_bdd import parsers, scenarios, then, when
 
 from vip import attest
+from vip_tests.helpers import rejected_plaintext_on_tls
+
+# request_http outcomes that mean there is no usable plain-HTTP endpoint.
+_NO_PLAIN_HTTP = ("port_closed", "tls_only")
 
 # ---------------------------------------------------------------------------
 # Scenarios
@@ -194,6 +198,19 @@ def request_http(product, vip_config):
             "detail": str(exc),
         }
 
+    if rejected_plaintext_on_tls(resp_no_follow):
+        # A product terminating TLS on its own port (Connect on :3939) answers
+        # plaintext on that port with an error page instead of a reset. It
+        # serves nothing and has no redirect to follow.
+        # make_http_request in security/test_https.py makes the same call.
+        return {
+            "status": resp_no_follow.status_code,
+            "location": "",
+            "final_url_scheme": None,
+            "error": "tls_only",
+            "detail": resp_no_follow.text.strip(),
+        }
+
     # Also follow redirects to detect ALB / load-balancer patterns where the
     # HTTP→HTTPS upgrade happens transparently (no client-visible 3xx).  This is
     # best-effort: a failure here must not discard the successful non-follow
@@ -217,8 +234,8 @@ def request_http(product, vip_config):
 
 @then("the response redirects to HTTPS")
 def redirects_to_https(http_response):
-    if http_response["error"] == "port_closed":
-        # HTTP port not open is acceptable (handled by the "Or" clause).
+    if http_response["error"] in _NO_PLAIN_HTTP:
+        # No plain-HTTP endpoint to redirect from: the port is closed or only speaks TLS.
         return
 
     # Primary path: a standard 3xx redirect with an https:// Location header.
@@ -244,7 +261,7 @@ def http_port_no_content(http_response):
     # HTTPS": a closed port is fine, and so is a redirect (already verified
     # above), but a 2xx response means the server served real content over
     # plaintext HTTP, which is never acceptable. See #555.
-    if http_response["error"] == "port_closed":
+    if http_response["error"] in _NO_PLAIN_HTTP:
         return
     status = http_response["status"]
     # Nothing legitimate reaches here with status=None: the only producer of

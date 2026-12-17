@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
-import re
-
 import pytest
 from playwright.sync_api import Browser, Page, expect
 from pytest_bdd import given, scenario, then, when
 
+from vip import attest
+from vip.clients.workbench_pages import Homepage
+from vip_tests.workbench.barrier import SIGNOUT_BARRIER_TIMEOUT, wait_for_other_workers
 from vip_tests.workbench.conftest import (
     TIMEOUT_DIALOG,
-    TIMEOUT_PAGE_LOAD,
     assert_homepage_loaded,
-    restore_shared_session,
+    assert_signed_out,
+    assert_wrong_password_rejected,
+    has_shared_auth_session,
+    native_form_provider,
+    restore_session_after_signout,
+    starts_signed_out,
     workbench_login,
 )
-from vip_tests.workbench.pages import Homepage, LoginPage
 
 # Both scenarios carry their own order mark rather than sharing a module-level
 # one: they must run at opposite ends of the suite, and stacking a per-function
@@ -29,13 +33,21 @@ _LOGIN_ORDER = 10
 # session on disk) are using. Inheriting the module's order(10) -- the earliest
 # mark in the whole Workbench suite -- ran it before nearly everything else,
 # while sibling xdist workers were mid-test. Order it last instead, and have it
-# put the session back afterwards (see restore_shared_session in conftest).
+# put the session back afterwards (see restore_session_after_signout in conftest).
 _SIGNOUT_ORDER = 95
 
 
 @pytest.mark.order(_LOGIN_ORDER)
 @scenario("test_auth.feature", "User can log in to Workbench via the web UI")
 def test_workbench_login():
+    pass
+
+
+# Right after the login scenario, so a wrong password is tried before any other
+# scenario has a reason to sign this account in.
+@pytest.mark.order(_LOGIN_ORDER + 1)
+@scenario("test_auth.feature", "Sign-in with a wrong password is rejected")
+def test_workbench_rejects_wrong_password():
     pass
 
 
@@ -46,10 +58,27 @@ def test_workbench_signout():
 
 
 @pytest.fixture
-def _restore_session_after_signout(page: Page, workbench_url: str):
-    """Put the shared Workbench session back after the sign-out scenario."""
+def _other_workers_finished(request: pytest.FixtureRequest) -> None:
+    """Under a shared auth session, wait until no other xdist worker can still be using it.
+
+    Workbench sign-out revokes every cookie the account holds, not just this browser's.
+    """
+    if not has_shared_auth_session(request.config):
+        return
+    waiting = wait_for_other_workers(request.config, SIGNOUT_BARRIER_TIMEOUT)
+    if waiting:
+        attest.unproven(
+            f"Workers {', '.join(waiting)} were still running after "
+            f"{SIGNOUT_BARRIER_TIMEOUT:.0f}s; signing out would end the session they share. "
+            "Raise VIP_SIGNOUT_BARRIER_TIMEOUT or rerun this scenario with -n 0."
+        )
+
+
+@pytest.fixture
+def _restore_session_after_signout(request: pytest.FixtureRequest, page: Page, workbench_url: str):
+    """Put the shared Workbench session back after the sign-out scenario, when there is one."""
     yield
-    restore_shared_session(page, workbench_url)
+    restore_session_after_signout(request.config, page, workbench_url)
 
 
 @pytest.fixture
@@ -59,9 +88,9 @@ def page(
     browser_context_args: dict,
     auth_provider: str,
 ):
-    """Override the default page fixture for the login-form test only.
+    """Override the default page fixture for the login-form scenarios.
 
-    The login scenario must genuinely exercise the password login form, so
+    The login and wrong-password scenarios must genuinely exercise the password login form, so
     under password auth it needs a *logged-out* context: storage_state
     (injected by --interactive-auth / --headless-auth) is stripped. Under
     SSO/OIDC, storage_state instead carries the pre-loaded IdP session that
@@ -76,9 +105,7 @@ def page(
     _cleanup_sessions fixture in workbench/cleanup.py uses this same page,
     keeping cleanup and execution in the same context.
     """
-    strip_storage_state = (
-        request.node.name.startswith("test_workbench_login") and auth_provider == "password"
-    )
+    strip_storage_state = starts_signed_out(request.node.name, auth_provider)
     args = {
         k: v
         for k, v in browser_context_args.items()
@@ -123,6 +150,28 @@ def navigate_and_login(
     )
 
 
+@when("a user enters a valid username with an incorrect password on the Workbench login page")
+def enter_wrong_password(
+    page: Page, workbench_url: str, test_username: str, test_password: str, auth_provider: str
+):
+    if not native_form_provider(auth_provider):
+        attest.not_applicable(
+            "A wrong-password sign-in only applies to the password and LDAP providers, "
+            f"not {auth_provider!r}."
+        )
+    if not test_username or not test_password:
+        pytest.fail(
+            "The wrong-password sign-in test requires VIP_TEST_USERNAME and "
+            "VIP_TEST_PASSWORD to be set."
+        )
+    assert_wrong_password_rejected(page, workbench_url, test_username, test_password)
+
+
+@then("Workbench rejects the sign-in")
+def sign_in_rejected():
+    """The When step fails if the homepage appeared; reaching here means the error panel did."""
+
+
 @then("the Workbench homepage is displayed")
 def homepage_displayed(page: Page):
     assert_homepage_loaded(page)
@@ -141,7 +190,7 @@ def current_user_displayed(page: Page):
 
 
 @when("I sign out of Workbench")
-def sign_out(page: Page, _restore_session_after_signout):
+def sign_out(page: Page, _other_workers_finished, _restore_session_after_signout):
     """Click the sign-out button on the Workbench homepage.
 
     Tries the legacy ``#signOutBtn`` first; on newer Workbench versions the
@@ -166,17 +215,4 @@ def sign_out(page: Page, _restore_session_after_signout):
 
 @then("I am redirected to the Workbench login page")
 def redirected_to_login_page(page: Page):
-    """Verify the login page is shown after sign-out.
-
-    Password deployments render the native form (``#username``); SSO/OIDC
-    deployments render a "Sign in with <provider>" page that has no username
-    field. Accept either affordance, and fall back to the login URL so the
-    check is independent of the configured auth provider.
-    """
-    username = page.locator(LoginPage.USERNAME)
-    sign_in_button = page.get_by_role("button", name=re.compile(r"sign in", re.IGNORECASE))
-    username_or_signin = username.or_(sign_in_button)
-    try:
-        username_or_signin.wait_for(state="visible", timeout=TIMEOUT_PAGE_LOAD)
-    except Exception:  # noqa: BLE001
-        expect(page).to_have_url(re.compile(r"sign-in|login|auth"), timeout=TIMEOUT_PAGE_LOAD)
+    assert_signed_out(page)

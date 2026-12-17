@@ -78,7 +78,26 @@ VIP supports running the same scenario through different channels using product 
 
 ### Tagging rules
 
-Every feature file **must** have a product marker tag (`@connect`, `@workbench`, or `@package_manager`). The tag controls auto-skip: when a product is not configured, all scenarios with its tag are skipped automatically. Forgetting the tag breaks this mechanism and causes confusing failures.
+Every scenario that needs a product **must** carry a tag for it. Only tags deselect: when a product is not configured, every scenario tagged for it is left out of the run and the report. Forgetting the tag breaks this mechanism and causes confusing failures.
+
+A test *of* a product takes its product marker (`@connect`, `@workbench`, or `@package_manager`), usually on the Feature. That marker also adds the scenario to the product's `--categories` selection and marks it as needing credentials, so `--no-auth` drops it and `--api-auth` drops it unless it also has `@api_auth`.
+
+A scenario that needs a product but isn't a test *of* that product (a TLS probe in `security/`, a load test in `performance/`) takes `@requires_connect`, `@requires_workbench`, or `@requires_package_manager` instead. These deselect the same way, but they don't add the scenario to that product's `--categories` selection and they don't mark it as needing credentials, so `--no-auth` and `--api-auth` both keep it. A scenario that needs credentials as well, such as one that deploys content, takes the product marker. When a Scenario Outline's `Examples` rows cover several products, give each product its own tagged `Examples:` block.
+
+A `Given Connect is configured in vip.toml` step does not deselect on its own, including in a `Background:`. `selftests/test_requires_tags.py` fails if a feature file under `src/vip_tests` has one without a matching tag, and the plugin warns at collection time about any scenario, extensions included, whose product Given step has no matching tag.
+
+### Declared capabilities
+
+A pass/fail count covers only the tests that ran. `vip.capabilities` starts from the config instead: each capability `vip.toml` declares (a configured product is reachable, users can log in, email is enabled, Chronicle is enabled) should have a scenario that proves it. Tag that scenario with `@proves_<id>`, where `<id>` is the capability id with dots turned into underscores:
+
+```gherkin
+@proves_connect_login
+Scenario: User can log in via the web UI
+```
+
+For a Scenario Outline that proves a different capability per row, put the tag on each `Examples:` block, as `prerequisites/test_components.feature` does. At the end of a run each capability is verified (a tagged scenario passed), unproven (a tagged scenario ran but none passed, which includes a skip), or not checked (the run selected none of its scenarios, as with `--categories` or `-k`). The report shows the result in its Declared Capabilities section, and an unproven capability fails the run with exit code 6, the same as an unproven check (`--allow-unproven` opts out). That catches a capability the config declares whose check skipped as not applicable: `vip.toml` said the deployment has it, and nothing showed it does.
+
+To add a capability, add it to `CATALOG` and `declared()` in `src/vip/capabilities.py`, then tag the scenario that proves it. `selftests/test_capabilities.py` fails until both halves exist.
 
 ### Version gating
 
@@ -90,9 +109,11 @@ Use the `min_version` marker for features that only exist in certain product ver
 
 This skips the test when the deployed version is older than the specified minimum, so the same test suite works across multiple product releases. Versions are parsed and compared with `vip.version.ProductVersion`, which understands Posit's calendar versioning scheme (`YYYY.MM.patch` plus `-dev`/`-daily`/`-preview`/`+build` suffixes).
 
-When the deployed or required version cannot be determined at all (unconfigured, or unparseable), the test is skipped and flagged with a distinct **"N/A (version)"** report status rather than run optimistically -- a version gap should be visible in the report, not hidden behind a possibly-spurious pass.
+The deployed version is the one declared in vip.toml (`version`) or by `--connect-version`/`--workbench-version`. When Connect or Package Manager has no declared version and a collected test gates on it, `vip.detect` asks the server at collection time (Connect's `server_settings` with the API key, Package Manager's `/__api__/status`); a declared version always wins, and `--collect-only` never probes. Workbench has no version API, so it is never detected.
 
-`min_version` can only skip a whole test. When a UI change requires switching *behavior or selectors* rather than skipping outright -- for example, a redesigned dialog that closes via Escape instead of a Cancel button -- use a versioned page-object class plus a `get_<page>(version)` factory in `src/vip_tests/workbench/pages/`. Subclasses hold only the delta from the version they change in (cumulative inheritance), and behavior differences that aren't expressible as a selector change use a strategy dict keyed by version threshold, mirroring `vip.idp`'s IdP strategy dict. See `src/vip_tests/workbench/pages/homepage.py` (`Homepage_2026_05`, `get_homepage`, `get_new_session_dialog_close_strategy`) for the pattern.
+When the deployed or required version cannot be determined at all (not declared and not detected, or unparseable), the test is skipped and flagged with a distinct **"N/A (version)"** report status rather than run optimistically -- a version gap should be visible in the report, not hidden behind a possibly-spurious pass.
+
+`min_version` can only skip a whole test. When a UI change requires switching *behavior or selectors* rather than skipping outright -- for example, a redesigned dialog that moves a selector -- use a versioned page-object class plus a `get_<page>(version)` factory in `src/vip/clients/workbench_pages.py` (framework code, because `vip.workbench_ui` needs the same selectors). Subclasses hold only the delta from the version they change in (cumulative inheritance). See `src/vip/clients/workbench_pages.py` (`Homepage_2026_05`, `get_homepage`) for the pattern. Prefer a version-free fallback when one exists: `dismiss_new_session_dialog` clicks the dialog's Cancel button if it has one. If the dialog is still open (no Cancel, or Cancel failed), it presses Escape, but only when New Session is the only visible dialog. Dismissal is best effort and never raises, so no step needs the Workbench version to close the New Session dialog.
 
 ## Layer 2: The DSL (step definitions + fixtures)
 
@@ -144,7 +165,7 @@ A Then step has three outcomes, and picking the wrong one is how a suite loses i
 Two failure modes to watch for, both of which have bitten this suite:
 
 - **A check that always fails.** Advice the product cannot satisfy turns a whole category red on every stock deployment and trains people to skim past it. Warn instead — the exposure stays on the record for a hardening baseline that cares.
-- **A check that can never fail.** If every branch of a Then step warns or skips, it is not a check. Whenever you downgrade one branch to a warning, confirm some other branch can still fail (see `no_version_headers` in `security/test_https.py`).
+- **A check that can never fail.** If every branch of a Then step warns or skips, it is not a check. Whenever you downgrade one branch to a warning, confirm some other branch can still fail (see `no_version_headers` in `security/test_https.py`). The product smoke workflows enforce this for login and reachability: they rerun those checks against a wrong credential and an unreachable URL (and Workbench's wrong-password check against a PAM profile that accepts any password), and `scripts/ci/expect_red.py` fails the job unless they go red.
 
 **Skip and unproven are not the same statement.** A skip says "there was nothing here to check, and the run is still complete". Unproven says "this was supposed to be checked and was not, so treat the run as incomplete". Collapsing the two is how `vip verify` came to exit 0 against a configured product whose every test had silently fallen away (#596): to anyone reading the report, "we did not look" was indistinguishable from "we looked and it was fine".
 
@@ -368,4 +389,6 @@ every scenario in the file — if you tag the whole `Feature:` with both `@conne
 every scenario requires both products, which causes incorrect deselection when only one product is
 configured. The safe, portable pattern is to tag each `Scenario:` with only the product(s) it
 actually uses, or to apply `@pytest.mark.connect`/`@pytest.mark.workbench` directly on the
-`@scenario` decorator function in Python.
+`@scenario` decorator function in Python. The same rules hold for `@requires_connect`,
+`@requires_workbench` and `@requires_package_manager` (see "Tagging rules" above), and for an
+outline whose rows cover different products, tag each `Examples:` block instead.

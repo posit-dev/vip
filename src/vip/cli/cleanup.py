@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import logging
 import os
-import sys
 from pathlib import Path
 
 from vip.auth import (
     AuthConfigError,
-    auth_cache_path,
     authenticated_page,
+    prepare_auth_cache,
     resolve_url_scheme,
     start_headless_auth,
     start_interactive_auth,
@@ -25,7 +23,36 @@ from vip.errors import (
     ConfigError,
     ProductUnreachableError,
 )
+from vip.output import info, warn
 from vip.workbench_ui import quit_vip_sessions_via_ui
+
+
+def _cleanup_workbench_sessions_via_token(workbench_url: str, config: VIPConfig) -> bool:
+    """Quit the test user's VIP-named sessions with the Workbench API token.
+
+    Needs no browser sign-in, which is what makes ``vip cleanup`` usable on a
+    deployment whose login cannot be scripted.  Returns True only when the sweep
+    confirmed no VIP session remains; False (API refused, or sessions survived)
+    tells the caller to fall back to the browser path.
+    """
+    client = WorkbenchClient(
+        workbench_url,
+        api_key=config.workbench.api_key,
+        insecure=config.insecure,
+        ca_bundle=config.ca_bundle,
+        proxy=config.proxy,
+    )
+    username = config.auth.username
+    try:
+        info(f"Cleaning up orphaned Workbench sessions at {workbench_url} with the API token")
+        quit_count = client.quit_vip_sessions_via_api(username)
+        info(f"Quit {quit_count} VIP Workbench session(s) via the API token")
+        return not client.vip_sessions_via_api(username)
+    except ProductUnreachableError as exc:
+        warn(f"The API token could not clean up sessions ({exc}); falling back to browser sign-in.")
+        return False
+    finally:
+        client.close()
 
 
 def _cleanup_workbench_sessions(
@@ -35,7 +62,10 @@ def _cleanup_workbench_sessions(
 ) -> None:
     """Authenticate to Workbench and quit orphaned VIP-named sessions.
 
-    API-first: quits via :meth:`~vip.clients.workbench.WorkbenchClient.quit_vip_sessions`
+    When ``VIP_WORKBENCH_API_KEY`` and a test username are configured, the Workbench
+    API token sweeps first (:func:`_cleanup_workbench_sessions_via_token`) and the
+    command ends there if it confirms nothing remains.  Otherwise it is API-first:
+    quits via :meth:`~vip.clients.workbench.WorkbenchClient.quit_vip_sessions`
     when the session API is reachable. Escalates to a browser-driven UI sweep
     (:func:`vip.workbench_ui.quit_vip_sessions_via_ui`) when the API is
     unreachable *or* VIP sessions remain after the API sweep — a reachable API
@@ -49,12 +79,20 @@ def _cleanup_workbench_sessions(
     authentication failure crash with a bare traceback — prints an actionable
     error and exits 1.
     """
+    # A configured API token plus a test username can clean up with no browser at all.
+    if (
+        config.workbench.api_key
+        and config.auth.username
+        and _cleanup_workbench_sessions_via_token(workbench_url, config)
+    ):
+        return
+
     insecure = config.insecure
     ca_bundle = config.ca_bundle
     proxy = config.proxy
     # Same helper plugin/auth.py uses, so this finds the session a prior `vip verify`
     # from this directory cached.
-    cache_path = auth_cache_path()
+    cache_path = prepare_auth_cache()
 
     username = config.auth.username
     password = config.auth.password
@@ -90,7 +128,7 @@ def _cleanup_workbench_sessions(
         ) from exc
 
     try:
-        print(f"Cleaning up orphaned Workbench sessions at {workbench_url}")
+        info(f"Cleaning up orphaned Workbench sessions at {workbench_url}")
         cookies = session.load_cookies()
         client = WorkbenchClient(
             workbench_url, cookies=cookies, insecure=insecure, ca_bundle=ca_bundle, proxy=proxy
@@ -107,7 +145,7 @@ def _cleanup_workbench_sessions(
                 api_reachable = False
             if api_reachable:
                 quit_count = client.quit_vip_sessions()
-                print(f"Quit {quit_count} VIP Workbench session(s) via the API")
+                info(f"Quit {quit_count} VIP Workbench session(s) via the API")
                 try:
                     remaining = client.count_vip_sessions()
                 except ProductUnreachableError:
@@ -120,34 +158,16 @@ def _cleanup_workbench_sessions(
             # UI sweep, so an unparseable API response can never silently orphan
             # sessions (issue #467).
             if not api_reachable or remaining != 0:
-                print("Escalating to browser-driven session cleanup ...")
+                info("Escalating to browser-driven session cleanup ...")
                 with authenticated_page(
                     session, insecure=insecure, ca_bundle=ca_bundle, proxy=proxy
                 ) as page:
                     ui_count = quit_vip_sessions_via_ui(page, workbench_url)
-                print(f"Quit {ui_count} VIP Workbench session(s) via the UI")
+                info(f"Quit {ui_count} VIP Workbench session(s) via the UI")
         finally:
             client.close()
     finally:
         session.cleanup()
-
-
-def _ensure_cli_logging() -> None:
-    """Route ``vip.*`` INFO/WARNING logs to stderr for the cleanup command.
-
-    The session-cleanup path (WorkbenchClient + workbench_ui) emits progress
-    and "sessions still present" warnings via ``logging``; without a handler
-    those are invisible (or only WARNING via the lastResort handler). Attach a
-    single stderr handler to the ``vip`` logger so ``vip cleanup`` surfaces
-    what it did. Idempotent: only configures once.
-    """
-    vip_logger = logging.getLogger("vip")
-    if not vip_logger.handlers:
-        handler = logging.StreamHandler(sys.stderr)
-        handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
-        vip_logger.addHandler(handler)
-        vip_logger.setLevel(logging.INFO)
-        vip_logger.propagate = False
 
 
 def _load_cleanup_config(args: argparse.Namespace) -> VIPConfig:
@@ -192,8 +212,6 @@ def run_cleanup(args: argparse.Namespace) -> None:
     falls back to ``http://`` if https doesn't answer (see
     ``vip.config._normalize_url`` / ``vip.auth.resolve_url_scheme``).
     """
-    _ensure_cli_logging()
-
     connect_arg = getattr(args, "connect_url", None)
     api_key = getattr(args, "api_key", None) or os.environ.get("VIP_CONNECT_API_KEY", "")
     workbench_arg = getattr(args, "workbench_url", None)
@@ -203,6 +221,9 @@ def run_cleanup(args: argparse.Namespace) -> None:
     # explicit `vip cleanup --connect-url ...` with no vip.toml must not emit a
     # "Config file not found" warning (env-based credentials still apply).
     config = _load_cleanup_config(args)
+    # Tidy the auth cache on every run, so an upgrade moves a legacy cache out of cwd
+    # even when no browser login follows (Connect only, or a Workbench API token).
+    prepare_auth_cache(announce_skip=False)
 
     # A CLI flag wins over vip.toml. Wrapping the CLI arg in ProductConfig
     # routes it through the same _normalize_url a bare hostname gets from
@@ -229,7 +250,7 @@ def run_cleanup(args: argparse.Namespace) -> None:
         connect_url = resolve_url_scheme(
             connect_pc, insecure=config.insecure, ca_bundle=config.ca_bundle, proxy=config.proxy
         )
-        print(f"Cleaning up VIP test content on Connect at {connect_url}")
+        info(f"Cleaning up VIP test content on Connect at {connect_url}")
         with ConnectClient(
             connect_url,
             api_key,
@@ -238,7 +259,7 @@ def run_cleanup(args: argparse.Namespace) -> None:
             proxy=config.proxy,
         ) as client:
             deleted = client.cleanup_vip_content()
-        print(f"Deleted {deleted} VIP test content item(s)")
+        info(f"Deleted {deleted} VIP test content item(s)")
 
     if workbench_pc.url:
         workbench_url = resolve_url_scheme(
@@ -246,4 +267,4 @@ def run_cleanup(args: argparse.Namespace) -> None:
         )
         _cleanup_workbench_sessions(workbench_url, args, config)
 
-    print("Cleanup completed successfully")
+    info("Cleanup completed successfully")

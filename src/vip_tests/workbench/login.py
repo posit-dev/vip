@@ -9,19 +9,25 @@ import os
 import re
 import tempfile
 import time
+import uuid
 import warnings
 from pathlib import Path
 from urllib.parse import urlparse
 
-import pytest
 from filelock import FileLock, Timeout
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
+from vip import attest
 from vip.auth import refresh_auth_cache_from_storage_state
-from vip.auth.workbench import _on_login_page, wait_for_saml_acs_to_settle
-from vip_tests.workbench.pages import Homepage, LoginPage
+from vip.auth.workbench import (
+    HOMEPAGE_LOGIN_KEYWORDS,
+    _on_login_page,
+    wait_for_saml_acs_to_settle,
+)
+from vip.clients.workbench_pages import Homepage, LoginPage
+from vip.stash import _auth_session_key
 from vip_tests.workbench.sessions import _skip_workbench_session_unproven
 from vip_tests.workbench.timeouts import TIMEOUT_PAGE_LOAD, TIMEOUT_QUICK, TIMEOUT_SSO_ROUNDTRIP
 
@@ -73,11 +79,6 @@ def oidc_login_lock(workbench_url: str, *, timeout: float = _LOGIN_LOCK_TIMEOUT)
         yield
     finally:
         lock.release()
-
-
-# Keywords indicating the URL is a login/auth page (used for OIDC detection)
-# Passed to vip.auth.workbench._on_login_page in place of its SAML-aware default.
-_LOGIN_KEYWORDS = ("sign-in", "login", "auth")
 
 
 def _external_idp_host(page_url: str, workbench_url: str) -> str | None:
@@ -173,6 +174,27 @@ def _refresh_cached_session(page: Page) -> bool:
     return True
 
 
+def has_shared_auth_session(config) -> bool:
+    """Whether this run holds a pre-loaded auth session (--interactive-auth / --headless-auth).
+
+    Only then do the scenarios share one Workbench account across xdist workers, and only
+    then can a silent SSO round-trip bring a signed-out browser back.
+    """
+    return config.stash.get(_auth_session_key, None) is not None
+
+
+def restore_session_after_signout(config, page: Page, workbench_url: str) -> bool | None:
+    """Run :func:`restore_shared_session` when a shared auth session exists, else do nothing.
+
+    Without one (password auth, per-worker accounts) no other scenario depends on this
+    browser's session, and the silent SSO click would only submit the empty password form and
+    wait out the whole SSO timeout. Returns ``None`` when no restore was attempted.
+    """
+    if not has_shared_auth_session(config):
+        return None
+    return restore_shared_session(page, workbench_url)
+
+
 def restore_shared_session(page: Page, workbench_url: str) -> bool:
     """Sign back in after the sign-out scenario, returning whether it worked.
 
@@ -224,7 +246,7 @@ def workbench_login(
     auth_mode: str = "none",
     workbench_auth_error: str | None = None,
     max_retries: int = 3,
-    retry_delay: float = 2.0,
+    retry_delay: float = 6.0,
 ) -> None:
     """Navigate to Workbench homepage, logging in only if required.
 
@@ -248,7 +270,9 @@ def workbench_login(
             establish a Workbench session, if known.  Quoted in the skip
             message so users see the real cause instead of a guess.
         max_retries: Max login attempts on transient errors (default 3)
-        retry_delay: Seconds to wait between retries (default 2.0)
+        retry_delay: Seconds to wait between retries (default 6.0). Longer than
+            Workbench's per-user sign-in throttle (5 s by default), which answers a
+            too-quick repeat sign-in with "Temporary server error".
 
     Raises:
         pytest.skip: For non-password auth without a pre-loaded auth session,
@@ -260,7 +284,7 @@ def workbench_login(
 
     # For non-password auth without a pre-loaded auth session, skip immediately
     if auth_provider != "password" and not interactive_auth:
-        pytest.skip(
+        attest.unproven(
             f"Login form not available for auth provider {auth_provider!r}. "
             "Pass --interactive-auth or --headless-auth to pre-load browser storage state."
         )
@@ -287,7 +311,7 @@ def workbench_login(
     wait_for_saml_acs_to_settle(page, TIMEOUT_PAGE_LOAD)
 
     # Check if we landed on a login/IdP page
-    if _on_login_page(page.url, _LOGIN_KEYWORDS):
+    if _on_login_page(page.url, HOMEPAGE_LOGIN_KEYWORDS):
         # The sign-in page renders client-side after ``load``; wait once for
         # either the password form's username field or an OIDC "Sign in with ..."
         # button to appear before deciding which flow applies. A short fixed wait
@@ -360,7 +384,7 @@ def workbench_login(
                 if idp_host
                 else "presents an SSO/OIDC sign-in page instead (no username/password fields)"
             )
-            pytest.skip(
+            attest.unproven(
                 "This scenario requires a Workbench password-login form, but the "
                 f"deployment {where}. Password login cannot be exercised on an SSO "
                 "deployment, so this scenario is skipped."
@@ -426,3 +450,166 @@ def workbench_login(
         # Transient error (e.g., rate limit) - retry
 
     raise AssertionError(f"Login failed after {max_retries} attempts")
+
+
+# Workbench answers a sign-in within auth-sign-in-throttle-seconds of the user's
+# previous one with this message, in the same error panel a rejected password
+# uses. It says nothing about the password, so it must not count as a rejection.
+_THROTTLE_ERROR = re.compile(r"temporary server error", re.IGNORECASE)
+# The only error that shows the password was checked and refused
+# ("Error: Incorrect or invalid username/password").
+_CREDENTIALS_ERROR = re.compile(r"incorrect or invalid", re.IGNORECASE)
+
+
+_SIGNED_IN = "signed in"
+
+
+def _submit_sign_in(
+    page: Page,
+    workbench_url: str,
+    username: str,
+    password: str,
+    *,
+    max_retries: int,
+    retry_delay: float,
+) -> str:
+    """Submit one sign-in, retrying the throttle error; return _SIGNED_IN or the error text.
+
+    Calls attest.unproven when no form appears, Workbench answers with nothing, or every
+    attempt is throttled, since none of those show how the credentials were judged.
+    """
+    homepage_logo = page.locator(Homepage.POSIT_LOGO)
+    error_panel = page.locator(LoginPage.ERROR_PANEL)
+    error_text = ""
+
+    for attempt in range(max_retries):
+        if attempt > 0:
+            time.sleep(retry_delay)
+        page.goto(workbench_url)
+        page.wait_for_load_state("load")
+        if homepage_logo.is_visible() or "/s/" in page.url:
+            raise AssertionError(
+                "The browser was already signed in to Workbench before a password was "
+                "entered, so the wrong-password check cannot run"
+            )
+        # An SSO deployment left at the default provider redirects to its IdP, whose
+        # form (Keycloak's, say) reuses #username and #password; filling it would
+        # time out on Workbench's sign-in button instead of reaching a verdict.
+        idp_host = _external_idp_host(page.url, workbench_url)
+        if idp_host is not None:
+            attest.unproven(
+                f"Workbench redirected to the identity provider at {idp_host}, so "
+                "there is no Workbench password form to submit a wrong password to."
+            )
+        try:
+            page.locator(LoginPage.USERNAME).wait_for(state="visible", timeout=TIMEOUT_PAGE_LOAD)
+        except PlaywrightTimeoutError:
+            attest.unproven(
+                f"No Workbench password form appeared at {page.url}, so a password "
+                "could not be submitted."
+            )
+
+        page.fill(LoginPage.USERNAME, username)
+        page.fill(LoginPage.PASSWORD, password)
+        page.click(LoginPage.BUTTON)
+
+        try:
+            homepage_logo.or_(error_panel).wait_for(state="visible", timeout=TIMEOUT_PAGE_LOAD)
+        except PlaywrightTimeoutError:
+            # A sign-in can land straight in a running session's IDE, which has neither
+            # the homepage logo nor the error panel; /home tells whether it signed in.
+            if "/s/" in page.url:
+                page.goto(f"{workbench_url}/home")
+                page.wait_for_load_state("load")
+                if homepage_logo.is_visible():
+                    return _SIGNED_IN
+            attest.unproven(
+                f"Workbench showed neither an error nor the homepage at {page.url} "
+                f"after a sign-in as {username!r}, so how it was judged is unknown."
+            )
+
+        if homepage_logo.is_visible():
+            return _SIGNED_IN
+        error_text = (page.locator(LoginPage.ERROR_TEXT).text_content() or "").strip()
+        if not _THROTTLE_ERROR.search(error_text):
+            return error_text
+
+    attest.unproven(
+        f"Workbench answered all {max_retries} sign-ins for {username!r} with its "
+        "sign-in throttle error, so the password check never ran."
+    )
+    return error_text
+
+
+def assert_wrong_password_rejected(
+    page: Page,
+    workbench_url: str,
+    username: str,
+    password: str,
+    *,
+    max_retries: int = 3,
+    retry_delay: float = 6.0,
+) -> None:
+    """Fail if Workbench signs *username* in with a random wrong password.
+
+    Only the invalid-credentials error counts as a rejection; any other error is
+    unproven. That error also appears for an unknown account, so the check then signs in
+    with the real *password* and is unproven unless that works. A throttle error is
+    retried after *retry_delay* seconds, so a run adds at most *max_retries* failed
+    sign-ins to any lockout counter (and usually one).
+    """
+    wrong_password = f"vip-wrong-{uuid.uuid4().hex}"
+    outcome = _submit_sign_in(
+        page,
+        workbench_url,
+        username,
+        wrong_password,
+        max_retries=max_retries,
+        retry_delay=retry_delay,
+    )
+    if outcome == _SIGNED_IN:
+        raise AssertionError(
+            f"Workbench signed {username!r} in with a wrong password. Check the auth "
+            "section of the PAM profile (/etc/pam.d/rstudio) for pam_rootok.so or "
+            "another module that succeeds without checking the password."
+        )
+    if not _CREDENTIALS_ERROR.search(outcome):
+        attest.unproven(
+            f"Workbench answered a wrong password for {username!r} with "
+            f"{outcome or 'an empty error'!r}, not an invalid-credentials error, "
+            "so this does not show the password was checked."
+        )
+
+    # Wait out the sign-in throttle before the confirming sign-in.
+    time.sleep(retry_delay)
+    outcome = _submit_sign_in(
+        page,
+        workbench_url,
+        username,
+        password,
+        max_retries=max_retries,
+        retry_delay=retry_delay,
+    )
+    if outcome != _SIGNED_IN:
+        attest.unproven(
+            f"{username!r} could not sign in with the configured password either "
+            f"({outcome or 'an empty error'!r}), so the wrong-password rejection does not "
+            "show that Workbench checked the password of a working account."
+        )
+
+
+# Providers whose sign-in is Workbench's own username/password form (LDAP runs
+# through PAM too), so a wrong password can be submitted.
+_NATIVE_FORM_PROVIDERS = ("password", "ldap")
+
+
+def native_form_provider(auth_provider: str) -> bool:
+    """Whether *auth_provider* signs in through Workbench's own password form."""
+    return auth_provider in _NATIVE_FORM_PROVIDERS
+
+
+def starts_signed_out(test_name: str, auth_provider: str) -> bool:
+    """Whether the Workbench auth scenario *test_name* must start without stored auth state."""
+    if test_name.startswith("test_workbench_rejects_wrong_password"):
+        return native_form_provider(auth_provider)
+    return test_name.startswith("test_workbench_login") and auth_provider == "password"

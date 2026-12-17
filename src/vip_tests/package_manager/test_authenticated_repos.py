@@ -8,8 +8,10 @@ These scenarios are all skipped when no PM token is configured.
 from __future__ import annotations
 
 import httpx
-import pytest
 from pytest_bdd import given, scenario, then, when
+
+from vip import attest
+from vip.http_semantics import assert_authenticated_ok, assert_unauthenticated_rejected
 
 
 @scenario("test_authenticated_repos.feature", "At least one authenticated repository is configured")
@@ -48,7 +50,7 @@ def pm_running(pm_client):
 @given("a Package Manager token is configured")
 def pm_token_configured(vip_config):
     if not vip_config.package_manager.token:
-        pytest.skip(
+        attest.not_applicable(
             "No Package Manager token configured "
             "(set [package_manager].token or VIP_PACKAGE_MANAGER_TOKEN)"
         )
@@ -58,11 +60,11 @@ def pm_token_configured(vip_config):
 def authenticated_repo(pm_client):
     auth_repos = pm_client.list_authenticated_repos()
     if not auth_repos:
-        pytest.skip("No authenticated repositories configured in Package Manager")
+        attest.not_applicable("No authenticated repositories configured in Package Manager")
     testable = [r.get("name") for r in auth_repos if r.get("name") is not None]
     if not testable:
         types = sorted({r.get("type", "?") for r in auth_repos})
-        pytest.skip(
+        attest.unproven(
             f"No authenticated repositories have a name to query via "
             f"/__api__/repos/{{name}}/packages (found types: {types})"
         )
@@ -97,19 +99,19 @@ def query_with_token(pm_client, vip_config, auth_repo):
 @then("at least one authenticated repository exists")
 def auth_repos_exist(auth_repo_list):
     if not auth_repo_list:
-        pytest.skip("No authenticated repositories configured in Package Manager")
+        attest.not_applicable("No authenticated repositories configured in Package Manager")
     assert len(auth_repo_list) > 0
 
 
 @then("access is denied")
 def access_denied(unauth_response):
-    assert unauth_response.status_code in (401, 403, 404), (
-        f"Expected 401/403/404 from unauthenticated request, got {unauth_response.status_code}"
+    assert_unauthenticated_rejected(
+        unauth_response,
+        accepted=(401, 403, 404),
+        subject="Unauthenticated request to the authenticated repository",
     )
 
 
 @then("the repository responds successfully")
 def repo_responds(auth_response):
-    assert auth_response.status_code < 400, (
-        f"Authenticated request to repo failed with HTTP {auth_response.status_code}"
-    )
+    assert_authenticated_ok(auth_response, subject="Authenticated request to the repository")

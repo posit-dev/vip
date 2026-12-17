@@ -8,6 +8,7 @@ Feature: Git operations from Workbench sessions
   auth_method "https-token" (VIP_GIT_TOKEN set); push auto-skips as read-only
   otherwise.
 
+  @proves_workbench_git_clone
   Scenario: Clone a Git repository in RStudio terminal
     Given the Git test config is available
     And Workbench is accessible and I am logged in
@@ -15,6 +16,7 @@ Feature: Git operations from Workbench sessions
     And I clone the repository in the RStudio terminal
     Then the cloned repository directory exists
 
+  @proves_workbench_git_push
   Scenario: Create a branch, commit, and push from RStudio terminal
     Given the Git test config is available
     And the Git test config supports pushing
@@ -26,6 +28,7 @@ Feature: Git operations from Workbench sessions
     Then the pushed branch exists on the remote
     And I delete the pushed branch from the RStudio terminal
 
+  @proves_workbench_git_clone
   Scenario: Clone a Git repository in VS Code terminal
     Given the Git test config is available
     And Workbench is accessible and I am logged in
@@ -33,6 +36,7 @@ Feature: Git operations from Workbench sessions
     And I clone the repository in the VS Code terminal
     Then the cloned repository directory exists
 
+  @proves_workbench_git_push
   Scenario: Create a branch, commit, and push from VS Code terminal
     Given the Git test config is available
     And the Git test config supports pushing
@@ -44,6 +48,7 @@ Feature: Git operations from Workbench sessions
     Then the pushed branch exists on the remote
     And I delete the pushed branch from the VS Code terminal
 
+  @proves_workbench_git_clone
   Scenario: Clone a Git repository in Positron terminal
     Given the Git test config is available
     And Workbench is accessible and I am logged in
@@ -51,6 +56,7 @@ Feature: Git operations from Workbench sessions
     And I clone the repository in the Positron terminal
     Then the cloned repository directory exists
 
+  @proves_workbench_git_push
   Scenario: Create a branch, commit, and push from Positron terminal
     Given the Git test config is available
     And the Git test config supports pushing

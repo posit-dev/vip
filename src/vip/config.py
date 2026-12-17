@@ -119,6 +119,11 @@ class ProductConfig:
     # today, so the tradeoff is currently inert -- but it is intentional
     # should that change, not an oversight.
     url_scheme_inferred: bool = field(default=False, repr=False, compare=False)
+    # The version the running server reported, filled in by ``vip.detect`` at
+    # session start when ``version`` was not declared. Kept apart from
+    # ``version`` so the version-match checks still compare against what the
+    # operator declared, never against the server's own answer.
+    detected_version: str | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         self.url, self.url_scheme_inferred = _normalize_url(self.url)
@@ -127,6 +132,11 @@ class ProductConfig:
     def is_configured(self) -> bool:
         """Return True if this product is enabled and has a URL to reach it."""
         return self.enabled and bool(self.url)
+
+    @property
+    def effective_version(self) -> str | None:
+        """The declared version, or the detected one when none was declared."""
+        return self.version or self.detected_version
 
 
 @dataclass
@@ -145,7 +155,8 @@ class ConnectConfig(ProductConfig):
         api_key_repr = "'***'" if self.api_key else "''"
         return (
             f"ConnectConfig(enabled={self.enabled!r}, url={self.url!r}, "
-            f"version={self.version!r}, api_key={api_key_repr}, "
+            f"version={self.version!r}, detected_version={self.detected_version!r}, "
+            f"api_key={api_key_repr}, "
             f"deploy_timeout={self.deploy_timeout!r})"
         )
 
@@ -255,6 +266,9 @@ class GitTestConfig:
     clone_url: str = ""
     auth_method: str = "https-token"  # "https-token" or "none" (anonymous clone)
     token: str = ""
+    # True only for the default WorkbenchConfig.from_dict fills in when vip.toml has
+    # no [workbench.git_test] block, so the deployment declared nothing about Git.
+    synthesized: bool = False
 
     _SUPPORTED_AUTH_METHODS = ("https-token", "none")
 
@@ -332,7 +346,8 @@ class WorkbenchConfig(ProductConfig):
         api_key_repr = "'***'" if self.api_key else "''"
         return (
             f"WorkbenchConfig(enabled={self.enabled!r}, url={self.url!r}, "
-            f"version={self.version!r}, api_key={api_key_repr}, "
+            f"version={self.version!r}, detected_version={self.detected_version!r}, "
+            f"api_key={api_key_repr}, "
             f"session_profiles={self.session_profiles!r}, "
             f"session_count={self.session_count!r}, job_timeout={self.job_timeout!r}, "
             f"test_packages={self.test_packages!r}, "
@@ -368,7 +383,9 @@ class WorkbenchConfig(ProductConfig):
             git_test=(
                 GitTestConfig.from_dict(git_test_raw)
                 if git_test_raw is not None
-                else GitTestConfig(clone_url=DEFAULT_PUBLIC_CLONE_URL, auth_method="none")
+                else GitTestConfig(
+                    clone_url=DEFAULT_PUBLIC_CLONE_URL, auth_method="none", synthesized=True
+                )
             ),
             chronicle_data_path=raw.get(
                 "chronicle_data_path", "/var/lib/rstudio-server/shared-storage/chronicle"
@@ -393,7 +410,8 @@ class PackageManagerConfig(ProductConfig):
         token_repr = "'***'" if self.token else "''"
         return (
             f"PackageManagerConfig(enabled={self.enabled!r}, url={self.url!r}, "
-            f"version={self.version!r}, token={token_repr})"
+            f"version={self.version!r}, detected_version={self.detected_version!r}, "
+            f"token={token_repr})"
         )
 
     @classmethod
@@ -617,7 +635,11 @@ def load_config(path: str | Path | None = None) -> VIPConfig:
 
     with path.open("rb") as f:
         raw = tomllib.load(f)
+    return config_from_raw(raw)
 
+
+def config_from_raw(raw: dict) -> VIPConfig:
+    """Build a ``VIPConfig`` from parsed TOML. Secrets still come from the environment."""
     general = raw.get("general", {})
     data_sources_raw = raw.get("data_sources", {})
     email_raw = raw.get("email", {})

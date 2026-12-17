@@ -541,6 +541,26 @@ class TestHeadlessAuthOption:
 
 
 class TestHeadlessAuthFixture:
+    def test_run_without_browser_auth_moves_a_legacy_auth_cache(self, pytester):
+        """Every controller run tidies the auth cache, so a legacy cwd cache moves even
+        when no browser login happens.
+        """
+        pytester.makefile(".toml", vip='[general]\ndeployment_name = "Selftest"')
+        (pytester.path / ".vip-auth-cache.json").write_text("{}", encoding="utf-8")
+        (pytester.path / ".vip-auth-cache.meta.json").write_text("{}", encoding="utf-8")
+        pytester.makepyfile(
+            """
+            def test_placeholder():
+                assert True
+            """
+        )
+
+        result = pytester.runpytest_subprocess("--vip-config=vip.toml")
+
+        result.assert_outcomes(passed=1)
+        assert list(pytester.path.glob(".vip-auth-cache*")) == []
+        assert "Skipping auth cache" not in result.stdout.str()
+
     def test_headless_auth_skipped_when_no_auth_products(self, pytester):
         """--headless-auth skips the browser flow when no auth-requiring products are enabled.
 
@@ -768,6 +788,45 @@ class TestAuthTimeoutBecomesCleanUsageError:
 
         assert result.ret == pytest.ExitCode.USAGE_ERROR
         result.stderr.fnmatch_lines(["*Login did not complete within 5 minutes*"])
+        full_output = "\n".join(result.outlines + result.errlines)
+        assert "INTERNALERROR" not in full_output
+
+
+class TestMalformedUrlBecomesCleanUsageError:
+    """A malformed product URL (``ConfigError`` from ``proxy_for_url``) must exit as a
+    clean ``pytest.UsageError`` for BOTH auth modes, never an INTERNALERROR.
+    """
+
+    _RAISE_CONFIG_ERROR_CONFTEST = """
+        import vip.plugin.auth
+        from vip.errors import ConfigError
+
+        def _raise_config_error(*args, **kwargs):
+            raise ConfigError("'https://c.example.com:bad' is not a valid URL")
+
+        vip.plugin.auth.start_interactive_auth = _raise_config_error
+        vip.plugin.auth.start_headless_auth = _raise_config_error
+        """
+
+    @pytest.mark.parametrize("auth_flag", ["--interactive-auth", "--headless-auth"])
+    def test_config_error_is_clean_usage_error(self, pytester, monkeypatch, auth_flag):
+        monkeypatch.setenv("VIP_TEST_USERNAME", "testuser")
+        monkeypatch.setenv("VIP_TEST_PASSWORD", "testpass")
+        pytester.makeconftest(self._RAISE_CONFIG_ERROR_CONFTEST)
+        pytester.makefile(
+            ".toml",
+            vip=(
+                '[general]\ndeployment_name = "Selftest"\n'
+                '[connect]\nurl = "https://c.example.com"\n'
+                '[auth]\nprovider = "password"\n'
+            ),
+        )
+        pytester.makepyfile("def test_placeholder(): pass")
+
+        result = pytester.runpytest_subprocess("--vip-config=vip.toml", auth_flag)
+
+        assert result.ret == pytest.ExitCode.USAGE_ERROR
+        result.stderr.fnmatch_lines(["*is not a valid URL*"])
         full_output = "\n".join(result.outlines + result.errlines)
         assert "INTERNALERROR" not in full_output
 

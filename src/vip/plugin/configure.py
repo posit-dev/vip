@@ -10,8 +10,11 @@ from pathlib import Path
 
 import pytest
 
+from vip.capabilities import CATALOG, marker_name
 from vip.config import load_config
+from vip.detect import apply_versions
 from vip.fixtures import register as _register_fixtures
+from vip.output import configure_logging
 from vip.plugin import state
 from vip.plugin.auth import _configure_auth
 from vip.plugin.terminal import _install_location_shortener, _install_progress_recolor
@@ -21,6 +24,7 @@ from vip.stash import (
     _auth_session_key,
     _ext_dirs_key,
     _results_key,
+    _selected_capabilities_key,
     _session_start_key,
     _vip_config_key,
 )
@@ -35,6 +39,10 @@ def pytest_configure(config: pytest.Config) -> None:
     session for ``pytest_sessionfinish`` to clean up.
     """
     state._active_config = config
+
+    # Route vip.* logs to stderr at the VIP_VERBOSITY level in this process and every
+    # xdist worker, before auth runs; propagation keeps pytest's log capture working.
+    configure_logging(propagate=True)
 
     # Register VIP's core fixtures and shared BDD steps as their own pytest
     # plugin (see vip.fixtures' module docstring for why: directory-scoped
@@ -56,12 +64,6 @@ def pytest_configure(config: pytest.Config) -> None:
         "ignore:ssl.TLSVersion.TLSv1_1:DeprecationWarning",
         # pytest-bdd scenario functions return fixture values; not a real issue.
         "ignore::pytest.PytestReturnNotNoneWarning",
-        # pytest-bdd 8.1.0 injects fixtures via _register_fixture(nodeid=...) and
-        # FixtureDef(baseid=...), which pytest >= 9.1 deprecates in favor of node=.
-        # Framework-level and only fixable when pytest-bdd updates; nothing VIP can
-        # change. A category filter is required because the warning surfaces from two
-        # modules (pytest_bdd and _pytest.fixtures), so module/message scoping misses one.
-        "ignore::pytest.PytestRemovedIn10Warning",
         # gevent monkey-patching happens after ssl is imported by other plugins;
         # unavoidable without patching at process start.
         "ignore:Monkey-patching ssl",
@@ -69,9 +71,18 @@ def pytest_configure(config: pytest.Config) -> None:
         config.addinivalue_line("filterwarnings", line)
 
     # Register markers
+    for cap in CATALOG.values():
+        config.addinivalue_line("markers", f"{marker_name(cap.id)}: proves {cap.label}")
     config.addinivalue_line("markers", "connect: tests for Posit Connect")
     config.addinivalue_line("markers", "workbench: tests for Posit Workbench")
     config.addinivalue_line("markers", "package_manager: tests for Posit Package Manager")
+    config.addinivalue_line("markers", "requires_connect: deselect when Connect is not configured")
+    config.addinivalue_line(
+        "markers", "requires_workbench: deselect when Workbench is not configured"
+    )
+    config.addinivalue_line(
+        "markers", "requires_package_manager: deselect when Package Manager is not configured"
+    )
     config.addinivalue_line("markers", "prerequisites: prerequisite checks")
     config.addinivalue_line("markers", "cross_product: cross-product / admin tests")
     config.addinivalue_line(
@@ -187,6 +198,22 @@ def pytest_configure_node(node) -> None:
         node.workerinput["vip_connect_url"] = auth._connect_url
         node.workerinput["vip_workbench_url"] = auth._workbench_url
         node.workerinput["vip_workbench_auth_error"] = auth.workbench_auth_error or ""
+
+
+def pytest_testnodedown(node) -> None:
+    """Xdist controller hook: record the versions a worker detected at collection.
+
+    Detection runs where collection does, on the workers, but results.json is
+    written from the controller's config, which would otherwise report the
+    version as unknown.
+    """
+    workeroutput = getattr(node, "workeroutput", {})
+    found = workeroutput.get("vip_detected_versions")
+    if found:
+        apply_versions(node.config.stash[_vip_config_key], found)
+    selected = workeroutput.get("vip_selected_capabilities")
+    if selected:
+        node.config.stash.setdefault(_selected_capabilities_key, set()).update(selected)
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:

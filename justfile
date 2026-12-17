@@ -56,9 +56,14 @@ typecheck:
     uv run --all-extras mypy src/vip src/vip_tests selftests
 
 # Run selftests with coverage
-# --extra dev: pytest-cov is in the dev extra, which a bare `uv sync` does not install.
+# --extra dev: coverage comes in with pytest-cov in the dev extra, which a bare `uv sync` does not install.
+# `coverage run` rather than pytest --cov so modules the vip pytest plugin imports at startup are
+# measured; `report` enforces fail_under from pyproject.toml.
 coverage:
-    uv run --extra dev pytest selftests/ --cov=src/vip --cov-report=term-missing
+    uv run --extra dev coverage erase
+    uv run --extra dev coverage run -m pytest selftests/
+    uv run --extra dev coverage combine
+    uv run --extra dev coverage report
 
 # Run selftests (no products required)
 selftest *ARGS:

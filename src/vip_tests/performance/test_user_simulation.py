@@ -16,20 +16,13 @@ Requires the ``vip[load]`` extra (locust).
 
 from __future__ import annotations
 
-import pytest
 from pytest_bdd import parsers, scenarios, then, when
 
+from vip import attest
 from vip.load_engine import run_user_simulation
+from vip_tests.performance.conftest import check_user_count, require_pm_url_and_token
 
 scenarios("test_user_simulation.feature")
-
-
-def _check_user_count(users: int, performance_config) -> None:
-    """Skip if this user count is not in the configured list."""
-    if users not in performance_config.load_user_counts:
-        pytest.skip(
-            f"{users} users not in load_user_counts ({performance_config.load_user_counts})"
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -42,9 +35,9 @@ def _check_user_count(users: int, performance_config) -> None:
     target_fixture="simulation_result",
 )
 def simulate_connect(users, vip_config, performance_config, vip_verbose):
-    _check_user_count(users, performance_config)
+    check_user_count(users, performance_config)
     if not vip_config.connect.api_key:
-        pytest.skip("Connect API key is not configured")
+        attest.unproven("Connect API key is not configured")
     return run_user_simulation(
         host=vip_config.connect.url,
         user_class_name="connect",
@@ -60,9 +53,9 @@ def simulate_connect(users, vip_config, performance_config, vip_verbose):
     target_fixture="simulation_result",
 )
 def simulate_workbench(users, vip_config, performance_config, vip_verbose):
-    _check_user_count(users, performance_config)
+    check_user_count(users, performance_config)
     if not vip_config.workbench.api_key:
-        pytest.skip("Workbench API key is not configured")
+        attest.unproven("Workbench API key is not configured")
     return run_user_simulation(
         host=vip_config.workbench.url,
         user_class_name="workbench",
@@ -78,14 +71,8 @@ def simulate_workbench(users, vip_config, performance_config, vip_verbose):
     target_fixture="simulation_result",
 )
 def simulate_pm(users, vip_config, performance_config, vip_verbose):
-    _check_user_count(users, performance_config)
-    if not vip_config.package_manager.url:
-        pytest.skip("Package Manager URL is not configured")
-    # Skip when the token is missing: running load against PM's authenticated
-    # endpoints without a token produces 401s that masquerade as load-capacity
-    # results rather than surfacing a configuration error.
-    if not vip_config.package_manager.token:
-        pytest.skip("Package Manager token is not configured")
+    check_user_count(users, performance_config)
+    require_pm_url_and_token(vip_config.package_manager)
     return run_user_simulation(
         host=vip_config.package_manager.url,
         user_class_name="package_manager",

@@ -44,11 +44,12 @@ from pathlib import Path
 from typing import NoReturn
 
 import pytest
-from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pytest_bdd import given, scenario, then, when
 
+from vip import attest
+from vip.clients.workbench_pages import Homepage, NewSessionDialog, dismiss_new_session_dialog
 from vip.config import VIPConfig
 from vip_tests.workbench.chronicle_probe import TOKEN_NO_DATA, TOKEN_OK, raw_chunk_probe_expr
 from vip_tests.workbench.conftest import (
@@ -62,7 +63,7 @@ from vip_tests.workbench.conftest import (
     workbench_login,
 )
 from vip_tests.workbench.exec import rstudio_eval
-from vip_tests.workbench.pages import Homepage, NewSessionDialog, RStudioSession
+from vip_tests.workbench.pages import RStudioSession
 
 pytestmark = pytest.mark.order(60)
 
@@ -80,9 +81,9 @@ def _safe_r_literal(value: str, label: str) -> str:
     out of the R string literal in the probe expression.
     """
     if not value:
-        pytest.skip(f"{label} is empty in vip.toml")
+        attest.not_applicable(f"{label} is empty in vip.toml")
     if '"' in value:
-        pytest.skip(f"{label} contains an unsupported character: {value!r}")
+        attest.unproven(f"{label} contains an unsupported character: {value!r}")
     return value
 
 
@@ -177,7 +178,7 @@ def user_logged_in(
 @given("Chronicle verification is enabled in vip.toml")
 def chronicle_enabled_guard(chronicle_enabled: bool):
     if not chronicle_enabled:
-        pytest.skip(
+        attest.not_applicable(
             "Chronicle verification is disabled — set enabled = true under "
             "[chronicle] in vip.toml to enable it"
         )
@@ -227,16 +228,8 @@ def _start_session(page: Page, ide_type: str, session_name: str):
 
 def _dismiss_dialog_and_skip(page: Page, reason: str) -> NoReturn:
     """Best-effort cancel of the New Session dialog, then ``pytest.skip``."""
-    try:
-        cancel = page.locator(NewSessionDialog.CANCEL_BUTTON)
-        if cancel.count() > 0:
-            try:
-                cancel.click(timeout=TIMEOUT_QUICK)
-            except (PlaywrightTimeoutError, PlaywrightError):
-                pass
-    except (PlaywrightTimeoutError, PlaywrightError):
-        pass
-    pytest.skip(reason)
+    dismiss_new_session_dialog(page)
+    attest.not_applicable(reason)
 
 
 @when("the session transitions to Active state")

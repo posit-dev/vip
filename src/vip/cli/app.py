@@ -8,6 +8,7 @@ from pathlib import Path
 
 from vip import __version__
 from vip.cli.auth import mint_connect_key
+from vip.cli.bundle import run_bundle
 from vip.cli.cleanup import run_cleanup
 from vip.cli.install import run_install, run_uninstall
 from vip.cli.report import run_report
@@ -16,6 +17,7 @@ from vip.cli.status import run_status
 from vip.cli.verify import _IDP_PROVIDERS, DEFAULT_TEST_TIMEOUT_SECONDS, run_verify
 from vip.cli.version import run_version
 from vip.errors import VipError
+from vip.output import Verbosity, configure_logging, error, set_verbosity
 
 
 def _reorder_help_args(argv: list[str], commands: set[str]) -> list[str]:
@@ -54,6 +56,27 @@ def main() -> None:
         action="version",
         version=f"%(prog)s {__version__}",
         help="Print the vip version and exit",
+    )
+    # Distinct dests: a subparser default with the same dest would overwrite these
+    # (``vip verify --verbose`` has its own ``verbose`` dest).
+    verbosity_group = parser.add_mutually_exclusive_group()
+    verbosity_group.add_argument(
+        "-q",
+        "--quiet",
+        action="store_true",
+        default=False,
+        dest="output_quiet",
+        help="Hide progress messages; show only results, warnings and errors."
+        " Give it before the subcommand (vip -q verify). Wins over --verbose.",
+    )
+    verbosity_group.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        default=False,
+        dest="output_verbose",
+        help="Also show diagnostic output (auth steps, cache details)."
+        " Give it before the subcommand (vip -v verify).",
     )
     subparsers = parser.add_subparsers(dest="command")
 
@@ -96,8 +119,10 @@ def main() -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
 
-    # URL args (no config file needed)
-    url_group = verify_parser.add_argument_group("product URLs (no config file needed)")
+    # URL args (no config file needed; with one, they override it)
+    url_group = verify_parser.add_argument_group(
+        "product URLs (no config file needed; override one if given)"
+    )
     url_group.add_argument("--connect-url", default=None, help="Connect server URL")
     url_group.add_argument("--workbench-url", default=None, help="Workbench server URL")
     url_group.add_argument("--package-manager-url", default=None, help="Package Manager server URL")
@@ -163,11 +188,9 @@ def main() -> None:
             "Applies to the product API clients, the auth/probe requests, and the "
             "Playwright browser login. Overrides HTTP_PROXY/HTTPS_PROXY, and also "
             "supersedes any NO_PROXY in the environment (repeat bypass hosts with "
-            "--no-proxy). Only takes effect alongside the product-URL flags; it is "
-            "ignored on a run that loads a config file, whether via --config or a "
-            "./vip.toml (use a [proxy] section there instead). When omitted, VIP "
-            "reads the ambient HTTP_PROXY/HTTPS_PROXY/NO_PROXY environment (same "
-            "as httpx)."
+            "--no-proxy). Overrides a [proxy] url in the config file. When omitted, "
+            "VIP reads the ambient HTTP_PROXY/HTTPS_PROXY/NO_PROXY environment "
+            "(same as httpx)."
         ),
     )
     proxy_group.add_argument(
@@ -178,9 +201,9 @@ def main() -> None:
             "Comma-separated hosts to reach directly, bypassing --proxy "
             "(e.g. localhost,.internal.example). With no --proxy, passing an "
             "empty value (--no-proxy '') disables proxying entirely, ignoring "
-            "any proxy environment variables. Ignored on a run that loads a "
-            "config file, whether via --config or a ./vip.toml (use a [proxy] "
-            "section there instead)."
+            "any proxy environment variables, and the config file's [proxy] url is "
+            "dropped. Otherwise this replaces the config file's no_proxy list, even "
+            "with an empty value."
         ),
     )
 
@@ -298,7 +321,8 @@ def main() -> None:
         "--verbose",
         action="store_true",
         default=False,
-        help="Show full pytest tracebacks instead of concise error messages",
+        help="Show full pytest tracebacks instead of concise error messages and enable"
+        " diagnostic output (same as vip -v verify, plus tracebacks)",
     )
     verify_parser.add_argument(
         "--extensions",
@@ -497,6 +521,61 @@ def main() -> None:
     )
     report_parser.set_defaults(func=run_report)
 
+    # vip bundle
+    bundle_parser = subparsers.add_parser(
+        "bundle",
+        help=(
+            "Write a zip of the report output to share. It leaves out vip.toml and "
+            "the auth cache, and checks each file for known credentials."
+        ),
+    )
+    bundle_parser.add_argument(
+        "--results",
+        default=None,
+        help="Path to results.json (default: report/results.json)",
+    )
+    bundle_config = bundle_parser.add_mutually_exclusive_group()
+    bundle_config.add_argument(
+        "--config",
+        default=None,
+        help="Path to vip.toml (default: VIP_CONFIG env var or vip.toml next to report/)",
+    )
+    bundle_config.add_argument(
+        "--no-config",
+        action="store_true",
+        default=False,
+        help=(
+            "Write the bundle with no vip.toml and no configuration summary. The "
+            "secret scan then uses only the environment variables, the product URLs "
+            "in results.json, and the auth cache."
+        ),
+    )
+    bundle_parser.add_argument(
+        "--output",
+        default=None,
+        help="Path of the zip (default: vip-bundle-<deployment>-<UTC time>.zip next to report/)",
+    )
+    bundle_parser.add_argument(
+        "--force",
+        action="store_true",
+        default=False,
+        help="Overwrite the output file if it already exists",
+    )
+    bundle_parser.add_argument(
+        "--allow-match",
+        action="append",
+        default=[],
+        metavar="LABEL",
+        help=(
+            "Write the bundle even though a file holds the value of LABEL, for "
+            "example auth.password. LABEL must be a label from the secret scan "
+            "error. Quote a label that holds spaces. The value then stays in the "
+            "zip, so use it only when the value is not a real secret. The manifest "
+            "records it. Repeat for more labels."
+        ),
+    )
+    bundle_parser.set_defaults(func=run_bundle)
+
     # vip status
     status_parser = subparsers.add_parser(
         "status",
@@ -569,6 +648,7 @@ def main() -> None:
         "uninstall": uninstall_parser,
         "auth": auth_parser,
         "report": report_parser,
+        "bundle": bundle_parser,
         "status": status_parser,
         "scaffold": scaffold_parser,
     }
@@ -582,8 +662,13 @@ def main() -> None:
         else:
             parser.print_help()
         sys.exit(1)
+    if args.output_quiet:
+        set_verbosity(Verbosity.QUIET)
+    elif args.output_verbose or getattr(args, "verbose", False):
+        set_verbosity(Verbosity.VERBOSE)
+    configure_logging()
     try:
         args.func(args)
     except VipError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        error(f"Error: {exc}")
         sys.exit(exc.exit_code)

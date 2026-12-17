@@ -6,6 +6,7 @@ avoid tight coupling to a particular release of the Connect client library.
 
 from __future__ import annotations
 
+import math
 import time
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,16 @@ from vip.proxy import ProxyConfig, proxy_for_url, verify_with_env_ca
 from vip.timeouts import scaled
 
 _VIP_CONTENT_TAG = "_vip_test"
+
+# Longest server-side hold Connect allows for GET /v1/tasks/{id}?wait=N.
+_MAX_TASK_WAIT = 20
+
+_TRANSIENT_STATUS_CODES = frozenset({404, 502, 503, 504})
+
+
+def _backoff(attempt: int, *, initial: float = 0.5, cap: float = 5.0) -> float:
+    """Return the delay before retry number *attempt* (0-based): doubles up to *cap*."""
+    return min(cap, initial * (2 ** max(0, attempt)))
 
 
 def _normalized_port(scheme: str | None, port: int | None) -> int | None:
@@ -172,7 +183,7 @@ class ConnectClient(BaseClient):
             except Exception:  # noqa: BLE001
                 pass
             if attempt < retries - 1:
-                time.sleep(settle_seconds)
+                time.sleep(_backoff(attempt, initial=0.25, cap=settle_seconds))
         return False
 
     def cleanup_content(self, guids, *, retries: int = 2, settle_seconds: float = 1.0) -> int:
@@ -213,17 +224,36 @@ class ConnectClient(BaseClient):
         resp.raise_for_status()
         return resp.json()
 
-    def get_task(self, task_id: str) -> dict[str, Any]:
-        """Return the current state of the async task identified by *task_id*."""
-        resp = self._client.get(f"/v1/tasks/{task_id}", params={"first": 0, "wait": 1})
+    def get_task(self, task_id: str, *, wait: int = 1) -> dict[str, Any]:
+        """Return the current state of the async task identified by *task_id*.
+
+        Connect holds the request open for up to *wait* seconds (server max
+        ``_MAX_TASK_WAIT``) until the task has new output or finishes.  The
+        request's read timeout is raised above *wait* so the long-poll is not
+        mistaken for a hung connection.
+        """
+        read = self._client.timeout.read
+        base = self._client.timeout
+        timeout = httpx.Timeout(
+            connect=base.connect,
+            read=None if read is None else max(read, wait + 10.0),
+            write=base.write,
+            pool=base.pool,
+        )
+        resp = self._client.get(
+            f"/v1/tasks/{task_id}", params={"first": 0, "wait": wait}, timeout=timeout
+        )
         resp.raise_for_status()
         return resp.json()
 
     def wait_for_task(self, task_id: str, timeout: float | None = None) -> dict[str, Any]:
-        """Poll a task until it finishes or timeout is reached.
+        """Wait for a task to finish or *timeout* to be reached.
 
-        Polls ``get_task`` every 3 seconds, handling transient HTTP errors
-        (ReadTimeout, 404/502/503/504) by retrying until the deadline.
+        Relies on Connect's server-side long-poll (``wait`` on ``get_task``), so
+        there is no client-side sleep between successful polls.  Transient
+        HTTP errors (ReadTimeout, 404/502/503/504) are retried with exponential
+        backoff until the deadline.  ``first=0`` always returns the full output,
+        so nothing is lost between polls.
 
         Returns the finished task dict.  If the deadline is reached without the
         task finishing, returns the most recent (unfinished) task dict so that
@@ -232,31 +262,35 @@ class ConnectClient(BaseClient):
         effective_timeout = scaled(60.0) if timeout is None else timeout
         deadline = time.time() + effective_timeout
         task: dict[str, Any] = {}
+        errors = 0
         while time.time() < deadline:
+            wait = min(_MAX_TASK_WAIT, max(1, math.ceil(deadline - time.time())))
             try:
-                task = self.get_task(task_id)
+                task = self.get_task(task_id, wait=wait)
             except httpx.ReadTimeout:
-                time.sleep(3)
+                time.sleep(_backoff(errors))
+                errors += 1
                 continue
             except httpx.HTTPStatusError as exc:
-                if exc.response.status_code in (404, 502, 503, 504):
-                    time.sleep(3)
+                if exc.response.status_code in _TRANSIENT_STATUS_CODES:
+                    time.sleep(_backoff(errors))
+                    errors += 1
                     continue
                 raise
+            errors = 0
             if task.get("finished"):
                 return task
-            time.sleep(3)
 
         # Deadline reached — attempt one final fetch for up-to-date logs.
-        for _ in range(3):
+        for attempt in range(3):
             try:
                 task = self.get_task(task_id)
                 break
             except httpx.ReadTimeout:
-                time.sleep(3)
+                time.sleep(_backoff(attempt))
             except httpx.HTTPStatusError as exc:
-                if exc.response.status_code in (404, 502, 503, 504):
-                    time.sleep(3)
+                if exc.response.status_code in _TRANSIENT_STATUS_CODES:
+                    time.sleep(_backoff(attempt))
                     continue
                 raise
 
@@ -464,41 +498,42 @@ class ConnectClient(BaseClient):
     def wait_for_system_check(
         self, check_id: str | int, timeout: float | None = None
     ) -> dict[str, Any]:
-        """Poll a system check run until it completes or timeout is reached."""
-        transient_status_codes = {404, 502, 503, 504}
+        """Poll a system check run until it completes or timeout is reached.
+
+        There is no long-poll endpoint, so polls are spaced with exponential
+        backoff (0.5 s doubling, capped at 5 s) rather than a fixed delay.
+        """
         effective_timeout = scaled(300.0) if timeout is None else timeout
         deadline = time.time() + effective_timeout
         last_exception: Exception | None = None
+        polls = 0
 
         while time.time() < deadline:
             try:
                 check = self.get_system_check(check_id)
             except httpx.ReadTimeout as exc:
                 last_exception = exc
-                time.sleep(3)
-                continue
             except httpx.HTTPStatusError as exc:
-                if exc.response.status_code not in transient_status_codes:
+                if exc.response.status_code not in _TRANSIENT_STATUS_CODES:
                     raise
                 last_exception = exc
-                time.sleep(3)
-                continue
+            else:
+                last_exception = None
+                if check.get("status") == "done":
+                    return check
+            time.sleep(min(_backoff(polls), max(0.0, deadline - time.time())))
+            polls += 1
 
-            last_exception = None
-            if check.get("status") == "done":
-                return check
-            time.sleep(3)
-
-        for _ in range(3):
+        for attempt in range(3):
             try:
                 return self.get_system_check(check_id)
             except httpx.ReadTimeout as exc:
                 last_exception = exc
             except httpx.HTTPStatusError as exc:
-                if exc.response.status_code not in transient_status_codes:
+                if exc.response.status_code not in _TRANSIENT_STATUS_CODES:
                     raise
                 last_exception = exc
-            time.sleep(1)
+            time.sleep(_backoff(attempt, initial=0.25, cap=1.0))
 
         if last_exception is not None:
             raise last_exception

@@ -404,7 +404,7 @@ class _FakeLocator:
         # The fake models an already-authenticated homepage, so the Posit logo
         # (the "logged in" marker _complete_sso_if_needed checks) is visible;
         # nothing else is.
-        from vip_tests.workbench.pages import Homepage
+        from vip.clients.workbench_pages import Homepage
 
         return self._selector == Homepage.POSIT_LOGO
 
@@ -414,7 +414,7 @@ class _FakeLocator:
         return None
 
     def wait_for(self, *, state=None, timeout=None):
-        from vip_tests.workbench.pages import Homepage
+        from vip.clients.workbench_pages import Homepage
 
         # The Posit logo is the authenticated-homepage marker (see is_visible);
         # _complete_sso_if_needed now wait_for()s it rather than snapshotting,
@@ -467,7 +467,7 @@ class _FakeHomepage:
         return _FakeLocator(self, selector)
 
     def _click(self, selector, timeout=None):
-        from vip_tests.workbench.pages import Homepage
+        from vip.clients.workbench_pages import Homepage
 
         prefix = "[aria-label='select "
         if selector.startswith(prefix):
@@ -520,8 +520,8 @@ def test_quit_vip_sessions_via_ui_counts_persisting_session_once():
 
 
 def test_quit_vip_sessions_via_ui_clicks_present_dialog_with_normal_timeout():
+    from vip.clients.workbench_pages import Homepage
     from vip_tests.workbench.conftest import TIMEOUT_QUICK, _quit_vip_sessions_via_ui
-    from vip_tests.workbench.pages import Homepage
 
     page = _FakeHomepage(
         ["VIP one - gw0-1"],
@@ -581,7 +581,7 @@ class _SsoFakePage:
         self.sso_clicked = False
 
     def locator(self, selector):
-        from vip_tests.workbench.pages import Homepage, LoginPage
+        from vip.clients.workbench_pages import Homepage, LoginPage
 
         if selector == Homepage.POSIT_LOGO:
             return _SsoFakeLocator(lambda: self._logo_visible)
@@ -696,7 +696,7 @@ class _HydrationRacePage:
         self.logo = _DelayedLogoLocator()
 
     def locator(self, selector):
-        from vip_tests.workbench.pages import Homepage
+        from vip.clients.workbench_pages import Homepage
 
         if selector == Homepage.POSIT_LOGO:
             return self.logo
@@ -1100,3 +1100,259 @@ def test_capacity_page_cleanup_is_worker_scoped(monkeypatch):
     wb.quit_owned_sessions_via_page(page, "https://wb.example.com", insecure=False, ca_bundle=None)
 
     assert seen["owner"] == "gw1"
+
+
+# ---------------------------------------------------------------------------
+# Token-API sweeps for --api-auth runs (no browser cookies)
+# ---------------------------------------------------------------------------
+
+
+def _token_config(*, api_key: str = "tok", username: str = "alice"):
+    from types import SimpleNamespace
+
+    from vip.proxy import ProxyConfig
+
+    return SimpleNamespace(
+        workbench=SimpleNamespace(api_key=api_key),
+        auth=SimpleNamespace(username=username),
+        insecure=False,
+        ca_bundle=None,
+        proxy=ProxyConfig(),
+    )
+
+
+def _token_api_handler(labels: dict[str, str], calls: list[dict]):
+    """Workbench API answering get_session/stop_session from a mutable id -> label map."""
+    import json
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        calls.append(body)
+        if body["method"] == "get_session":
+            sessions = [
+                {"id": sid, "label": label, "activity_state": "running"}
+                for sid, label in labels.items()
+            ]
+            return httpx.Response(200, json={"result": {"sessions": sessions, "timestamp": 1}})
+        for sid in body["kwparams"]["session_ids"].split(","):
+            labels.pop(sid, None)
+        return httpx.Response(200, json={"result": {}})
+
+    return handler
+
+
+def test_end_of_run_sweep_uses_the_token_when_there_are_no_cookies(monkeypatch):
+    from vip_tests.workbench import cleanup
+
+    monkeypatch.setattr(cleanup, "current_worker_id", lambda: "gw1")
+    labels = {
+        "mine1111": "VIP test_ide_launch_api.py - gw1-100",
+        "theirs22": "VIP test_ide_launch_api.py - gw2-100",
+        "real3333": "My analysis",
+    }
+    calls: list[dict] = []
+    client = _client_with_handler(_token_api_handler(labels, calls))
+    state = {"cookies": None, "base_url": None, "api_reachable": None}
+
+    cleanup._sweep_at_end_of_run(state, _token_config(), client)
+
+    assert labels == {
+        "theirs22": "VIP test_ide_launch_api.py - gw2-100",
+        "real3333": "My analysis",
+    }
+    listing = next(c for c in calls if c["method"] == "get_session")
+    assert listing["kwparams"]["user"] == "alice"
+
+
+def test_end_of_run_sweep_skips_the_token_path_when_cookies_were_captured(monkeypatch):
+    from vip_tests.workbench import cleanup
+
+    monkeypatch.setattr(cleanup, "_quit_vip_sessions_via_cookies", lambda *a, **k: 0)
+    calls: list[dict] = []
+    client = _client_with_handler(lambda request: httpx.Response(200, json=[]))
+    monkeypatch.setattr(
+        cleanup,
+        "_quit_vip_sessions_via_token",
+        lambda *a, **k: calls.append(k) or 0,
+    )
+    state = {"cookies": {"c": "v"}, "base_url": "https://wb.example.com", "api_reachable": None}
+
+    cleanup._sweep_at_end_of_run(state, _token_config(), client)
+
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "config",
+    [_token_config(api_key=""), _token_config(username="")],
+    ids=["no-token", "no-username"],
+)
+def test_token_sweep_needs_both_a_token_and_a_username(config):
+    from vip_tests.workbench import cleanup
+
+    client = _client_with_handler(lambda request: pytest.fail("no API call expected"))
+    assert cleanup._quit_vip_sessions_via_token(client, config, owner="main") == 0
+
+
+def test_token_sweep_logs_instead_of_raising_when_the_api_refuses(caplog):
+    from vip_tests.workbench import cleanup
+
+    client = _client_with_handler(lambda request: httpx.Response(401))
+    with caplog.at_level(logging.WARNING, logger="vip_tests.workbench.cleanup"):
+        assert cleanup._quit_vip_sessions_via_token(client, _token_config(), owner="main") == 0
+    assert "could not sweep VIP Workbench sessions" in caplog.text
+
+
+def test_token_sweep_targets_this_workers_own_account(monkeypatch):
+    from types import SimpleNamespace
+
+    from vip_tests.workbench import cleanup
+
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw1")
+    monkeypatch.setenv("VIP_TEST_USERNAME_PER_WORKER", "1")
+    users: list[str] = []
+    client = SimpleNamespace(
+        quit_vip_sessions_via_api=lambda user, *, owner: users.append(user) or 0
+    )
+    cleanup._quit_vip_sessions_via_token(client, _token_config(), owner="gw1")
+    assert users == ["alice-gw1"]
+
+
+# ---------------------------------------------------------------------------
+# _wait_for_session_list returns as soon as the list is rendered, even when empty
+# ---------------------------------------------------------------------------
+
+
+class _ClockPage:
+    """Homepage double with a virtual clock: a wait on something absent costs its timeout.
+
+    *rows_at_ms* is when the session checkboxes paint (None = never), *empty_at_ms* when the
+    empty-state message shows, and *model_loaded_at_ms* when the initial session-model
+    fetch finishes (None = the page never reports it).  The network never goes idle,
+    like the real homepage's long poll.
+    """
+
+    def __init__(self, *, rows_at_ms=None, empty_at_ms=None, model_loaded_at_ms=None, n_rows=1):
+        self.rows_at_ms = rows_at_ms
+        self.empty_at_ms = empty_at_ms
+        self.model_loaded_at_ms = model_loaded_at_ms
+        self.n_rows = n_rows
+        self.elapsed_ms = 0
+        self.timeouts = []
+
+    def at(self, when_ms):
+        return when_ms is not None and when_ms <= self.elapsed_ms
+
+    def next_event_ms(self, kinds):
+        times = {
+            "rows": self.rows_at_ms,
+            "empty": self.empty_at_ms,
+            "button": 0,
+        }
+        return min((times[k] for k in kinds if times[k] is not None), default=None)
+
+    def locator(self, selector):
+        from vip.clients.workbench_pages import Homepage
+
+        if selector == Homepage.NEW_SESSION_BUTTON:
+            return _ClockLocator(self, ("button",))
+        if selector == Homepage.SESSION_LIST_EMPTY:
+            return _ClockLocator(self, ("empty",))
+        return _ClockLocator(self, ("rows",))
+
+    def evaluate(self, script):
+        return None
+
+    def wait_for_function(self, script, timeout=None):
+        self.timeouts.append(timeout)
+        events = [t for t in (self.rows_at_ms, self.model_loaded_at_ms) if t is not None]
+        when = min(events, default=None)
+        if when is not None and when <= self.elapsed_ms + timeout:
+            self.elapsed_ms = max(self.elapsed_ms, when)
+            return
+        self.elapsed_ms += timeout
+        raise RuntimeError("timed out")
+
+    def wait_for_load_state(self, state, timeout=None):
+        if state == "networkidle":
+            self.elapsed_ms += timeout
+            raise RuntimeError("never idle")
+
+
+class _ClockLocator:
+    def __init__(self, page, kinds):
+        self._page = page
+        self._kinds = kinds
+
+    @property
+    def first(self):
+        return self
+
+    def or_(self, other):
+        return _ClockLocator(self._page, self._kinds + other._kinds)
+
+    def count(self):
+        return (
+            self._page.n_rows
+            if self._kinds == ("rows",) and self._page.at(self._page.rows_at_ms)
+            else 0
+        )
+
+    def wait_for(self, *, state=None, timeout=None):
+        page = self._page
+        page.timeouts.append(timeout)
+        when = page.next_event_ms(self._kinds)
+        if when is not None and when <= page.elapsed_ms + timeout:
+            page.elapsed_ms = max(page.elapsed_ms, when)
+            return
+        page.elapsed_ms += timeout
+        raise RuntimeError("timed out")
+
+
+def test_wait_for_session_list_returns_at_once_on_an_empty_homepage():
+    from vip.workbench_ui import _wait_for_session_list
+
+    page = _ClockPage(empty_at_ms=100, model_loaded_at_ms=50)
+    _wait_for_session_list(page)
+    assert page.elapsed_ms < 5_000
+
+
+def test_wait_for_session_list_sees_rows_that_arrive_long_after_the_empty_message():
+    """The empty message can show before a slow session fetch lands (>1 s later)."""
+    from vip.workbench_ui import _wait_for_session_list
+
+    page = _ClockPage(empty_at_ms=100, rows_at_ms=4_000, model_loaded_at_ms=None)
+    _wait_for_session_list(page)
+    assert page.at(page.rows_at_ms)
+    assert page.elapsed_ms >= 4_000
+
+
+def test_wait_for_session_list_still_waits_when_nothing_has_rendered():
+    from vip.workbench_ui import _wait_for_session_list
+
+    page = _ClockPage()
+    _wait_for_session_list(page)  # must not raise
+    assert page.elapsed_ms >= 15_000
+
+
+def test_wait_for_session_list_never_passes_a_zero_timeout(monkeypatch):
+    """Playwright treats timeout=0 as no timeout, so a spent budget must skip the wait."""
+    import vip.workbench_ui as wbui
+
+    ticks = iter([0.0, 60.0, 60.0, 60.0])
+    monkeypatch.setattr(wbui.time, "monotonic", lambda: next(ticks))
+    page = _ClockPage(empty_at_ms=100, model_loaded_at_ms=None)
+
+    wbui._wait_for_session_list(page)
+
+    assert page.timeouts
+    assert all(timeout > 0 for timeout in page.timeouts)
+
+
+def test_wait_for_session_list_stops_when_the_model_lands_with_no_sessions():
+    """Empty message at 100 ms, model fetch done at 200 ms, no rows: no 15 s wait."""
+    from vip.workbench_ui import _wait_for_session_list
+
+    page = _ClockPage(empty_at_ms=100, model_loaded_at_ms=200)
+    _wait_for_session_list(page)
+    assert page.elapsed_ms < 1_000

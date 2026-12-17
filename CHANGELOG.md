@@ -3,6 +3,178 @@
 > Starting with `2026.7.0`, VIP moves from semantic versioning to calendar versioning (`YYYY.M.PATCH`, e.g. `2026.7.3`), cut on a weekly Thursday train rather than on every merge -- see `docs/development.md` ("Versioning and the release cadence") for the rule and the rationale. If you pin `posit-vip~=0.58` or `posit-vip<1.0`, that pin will stop matching new releases: `2026.7.0` satisfies neither constraint, so resolvers will silently stop selecting updates rather than erroring. Widen the pin (e.g. `posit-vip>=0.58`) to keep receiving releases.
 
 
+## v2026.12.1 (2026-12-10)
+
+### Bug Fixes
+
+- **security**: Accept TLS-only ports that reject plaintext with 400 ([#876](https://github.com/posit-dev/vip/pull/876), [`c20bb59`](https://github.com/posit-dev/vip/commit/c20bb59f832da94d016718484d294c2729a75d10))
+
+- **workbench**: Close New Session dialog on 2026.05+ with one helper ([#880](https://github.com/posit-dev/vip/pull/880), [`0364917`](https://github.com/posit-dev/vip/commit/0364917b6f8945ed62df4a8da86ac8a63417676e))
+
+### Continuous Integration
+
+- Fail version resolution when a tag has no linux/amd64 image ([#877](https://github.com/posit-dev/vip/pull/877), [`c5b28fd`](https://github.com/posit-dev/vip/commit/c5b28fdac49392f90b8275fbcbbdb4361b3a635d))
+
+- **docker**: Build vip image for amd64 and arm64 ([#882](https://github.com/posit-dev/vip/pull/882), [`42f15ed`](https://github.com/posit-dev/vip/commit/42f15ed145eb0c31d7c7dd43a726dc72c0ecc92d))
+
+### Features
+
+- **capabilities**: Cover all of vip.toml and fail when unproven ([#867](https://github.com/posit-dev/vip/pull/867), [`cc6c996`](https://github.com/posit-dev/vip/commit/cc6c9966f4c8d494092292bec20f81ce6d452d42))
+
+- **workbench**: Check that sign-in rejects a wrong password ([#872](https://github.com/posit-dev/vip/pull/872), [`a0c479a`](https://github.com/posit-dev/vip/commit/a0c479a71a7316a08adc511233484ee45cf8eedb))
+
+
+## v2026.12.0 (2026-12-03)
+
+### Bug Fixes
+
+- Allow unauthenticated Connect health checks ([#798](https://github.com/posit-dev/vip/pull/798), [`d237810`](https://github.com/posit-dev/vip/commit/d237810d1b205a5c296b2c15d3365dc8d3fac353))
+
+- **connect**: Assert an authenticated element after UI login ([#853](https://github.com/posit-dev/vip/pull/853), [`7e295b8`](https://github.com/posit-dev/vip/commit/7e295b898e168e668dd1eaf20a5182e55e79028b))
+
+- **package-manager**: Skip hidden repos in the UI scenarios ([#862](https://github.com/posit-dev/vip/pull/862), [`4ee10c7`](https://github.com/posit-dev/vip/commit/4ee10c7c6e01b7dcc73639d37932fa8b5204a0e4))
+
+### Chores
+
+- **deps**: Bump filelock from 4.3.0 to 4.3.1 in the python-dependencies group ([#870](https://github.com/posit-dev/vip/pull/870), [`2cc4ae0`](https://github.com/posit-dev/vip/commit/2cc4ae09c6cf70ee6674ffcccae6e31069d60a9f))
+
+- **deps**: Bump the actions-dependencies group with 3 updates ([#849](https://github.com/posit-dev/vip/pull/849), [`77c2975`](https://github.com/posit-dev/vip/commit/77c2975f0bb2a4bea31659ee6af0c7f0a3cb23d2))
+
+- **deps**: Bump the actions-dependencies group with 4 updates ([#871](https://github.com/posit-dev/vip/pull/871), [`50946a7`](https://github.com/posit-dev/vip/commit/50946a77ce550f43219848bbc411eaeab18935a2))
+
+- **deps**: Bump the python-dependencies group across 1 directory with 6 updates ([#850](https://github.com/posit-dev/vip/pull/850), [`daf867c`](https://github.com/posit-dev/vip/commit/daf867cb2345323e0d96394d9f499dfb7f3291ff))
+
+### Continuous Integration
+
+- Gate selftest coverage and cover config, kubernetes and idp ([#860](https://github.com/posit-dev/vip/pull/860), [`b9f3c1b`](https://github.com/posit-dev/vip/commit/b9f3c1bd2fa5a02c5fedf83088368a30e7dae57d))
+
+- Require auth and reachability checks to fail against a broken deployment ([#866](https://github.com/posit-dev/vip/pull/866), [`d5120fe`](https://github.com/posit-dev/vip/commit/d5120fe7588231051f3cf72b5a63ff08a19b53f6))
+
+### Documentation
+
+- Record decision not to enable TRY003, EM101 and EM102 ([#851](https://github.com/posit-dev/vip/pull/851), [`b08011e`](https://github.com/posit-dev/vip/commit/b08011e97f0628b95daffe30c61d530d3c855930))
+
+### Features
+
+- **plugin**: Detect Connect and Package Manager versions for min_version gating ([#863](https://github.com/posit-dev/vip/pull/863), [`093bdaa`](https://github.com/posit-dev/vip/commit/093bdaa0ce0e69f87f1102c862547f605f3a271a))
+
+- **reporting**: Attest which declared capabilities a run verified ([#865](https://github.com/posit-dev/vip/pull/865), [`a7b9cbe`](https://github.com/posit-dev/vip/commit/a7b9cbe6fcb6ff77b8e83eac921d90bf46119e67))
+
+### Refactoring
+
+- Move Workbench page objects into framework code ([#852](https://github.com/posit-dev/vip/pull/852), [`1f965e5`](https://github.com/posit-dev/vip/commit/1f965e5a90c2962be90bb7da78e7b1e968dda3d8))
+
+### Testing
+
+- Classify remaining skips as unproven or not-applicable ([#858](https://github.com/posit-dev/vip/pull/858), [`4474d39`](https://github.com/posit-dev/vip/commit/4474d39c6dd5054d4648c24bc051b67762e80a9b))
+
+- Guard every product-test skip and report missing R as unproven ([#864](https://github.com/posit-dev/vip/pull/864), [`5bc8efa`](https://github.com/posit-dev/vip/commit/5bc8efa655ae3019a52244577984a82466212fc2))
+
+- **auth**: Prove each auth check can fail ([#854](https://github.com/posit-dev/vip/pull/854), [`9d8c0aa`](https://github.com/posit-dev/vip/commit/9d8c0aaf199df09e495e223554a5564f97e036d0))
+
+- **connect**: Classify remaining skips as attest helpers ([#855](https://github.com/posit-dev/vip/pull/855), [`f57fc17`](https://github.com/posit-dev/vip/commit/f57fc1743248a5284c1e2f508d1a35f48f4fab0b))
+
+- **package-manager**: Classify skips as attest helpers ([#857](https://github.com/posit-dev/vip/pull/857), [`71f6655`](https://github.com/posit-dev/vip/commit/71f6655e1bc3e7c5252bc6e0464976a85ad91823))
+
+- **workbench**: Classify bare pytest.skip as attest helpers ([#856](https://github.com/posit-dev/vip/pull/856), [`010425f`](https://github.com/posit-dev/vip/commit/010425fc5bcc5fd1cce5e59df48f0817f706016b))
+
+- **workbench**: Cover the VS Code load-wait skip/fail split ([#859](https://github.com/posit-dev/vip/pull/859), [`fe0ab96`](https://github.com/posit-dev/vip/commit/fe0ab96f6b9b90bdd46f4aadfa2e9a2883bc3336))
+
+
+## v2026.11.2 (2026-11-19)
+
+### Bug Fixes
+
+- **auth**: Keep the auth cache out of the invocation directory ([#793](https://github.com/posit-dev/vip/pull/793), [`e4900a3`](https://github.com/posit-dev/vip/commit/e4900a3126b6eb0ca79952dd8b14ea7c8fe83101))
+
+- **bundle**: Redact and scan scheme-less proxy credentials ([#837](https://github.com/posit-dev/vip/pull/837), [`301c52b`](https://github.com/posit-dev/vip/commit/301c52bd3f4d0f652f120ffa32ee26eebb6c17ef))
+
+- **deps**: Bump tornado, brotli, werkzeug for audit findings ([#826](https://github.com/posit-dev/vip/pull/826), [`8b1c5c4`](https://github.com/posit-dev/vip/commit/8b1c5c419e0eb254a8b6dbc031f8171e49ef5ea3))
+
+- **proxy**: Raise ConfigError for a malformed URL in proxy_for_url ([#828](https://github.com/posit-dev/vip/pull/828), [`2bd0236`](https://github.com/posit-dev/vip/commit/2bd0236cdccc14d49c326cf98d5db2d5b19c9882))
+
+### Chores
+
+- **deps**: Bump anthropics/claude-code-action from 1.0.271 to 1.0.272 in the actions-dependencies group ([#845](https://github.com/posit-dev/vip/pull/845), [`00ec37f`](https://github.com/posit-dev/vip/commit/00ec37fa1a56da1ce0997a6388b1f942fd0449ee))
+
+- **deps**: Bump the actions-dependencies group across 1 directory with 4 updates ([#839](https://github.com/posit-dev/vip/pull/839), [`7ea0a71`](https://github.com/posit-dev/vip/commit/7ea0a71100dfa730ca5b4cd3124e6d7936cfb257))
+
+- **deps**: Bump the python-dependencies group across 1 directory with 13 updates ([#827](https://github.com/posit-dev/vip/pull/827), [`311713e`](https://github.com/posit-dev/vip/commit/311713e89e1b67d9e3e0ac2bb93c08b717c9ed78))
+
+### Continuous Integration
+
+- Build the example report once and cancel superseded PR runs ([#838](https://github.com/posit-dev/vip/pull/838), [`aaa78df`](https://github.com/posit-dev/vip/commit/aaa78df2eeb43a60245aa0b7d17545cb4c63a732))
+
+- Resolve Workbench version from the container directly ([#836](https://github.com/posit-dev/vip/pull/836), [`5824c5b`](https://github.com/posit-dev/vip/commit/5824c5b564323df75dcd30b7cef23b45253ac88c))
+
+- Route the last two copied CI blocks through the composites ([#846](https://github.com/posit-dev/vip/pull/846), [`ab9fbab`](https://github.com/posit-dev/vip/commit/ab9fbaba8a4bdb4e126b26776aed6d7841608352))
+
+- Share repeated smoke workflow steps as composite actions ([#834](https://github.com/posit-dev/vip/pull/834), [`489abbc`](https://github.com/posit-dev/vip/commit/489abbc454046422e1d04e225af95d96ba7fbbf5))
+
+- **workbench**: Reland parallel smoke with one user per worker ([#842](https://github.com/posit-dev/vip/pull/842), [`1a05f96`](https://github.com/posit-dev/vip/commit/1a05f96c5a0abd5b598f36318d4e46d53218947c))
+
+- **workbench**: Run the smoke suite in parallel, one user per worker ([#840](https://github.com/posit-dev/vip/pull/840), [`0c7e44d`](https://github.com/posit-dev/vip/commit/0c7e44d2458b0718785bd50d3ce73688e2848927))
+
+### Features
+
+- **cli**: Add vip bundle to build a shareable report archive ([#824](https://github.com/posit-dev/vip/pull/824), [`54db20c`](https://github.com/posit-dev/vip/commit/54db20cc3fae7f9c12f747c457b5f69f9d3f41be))
+
+- **cli**: Let verify flags override the config file ([#835](https://github.com/posit-dev/vip/pull/835), [`2e08639`](https://github.com/posit-dev/vip/commit/2e08639339fd46ce45834cc556f5bb65b459e4c9))
+
+- **cli**: Route output through vip.output and enable ruff T201 ([#847](https://github.com/posit-dev/vip/pull/847), [`ecbb391`](https://github.com/posit-dev/vip/commit/ecbb39195dc475fcfa2860b11fe4ffbad82c5601))
+
+### Refactoring
+
+- **auth**: Share one login shell across auth flows ([#833](https://github.com/posit-dev/vip/pull/833), [`d51abad`](https://github.com/posit-dev/vip/commit/d51abadb876c3fd00aae95aab0eebfe30142b010))
+
+- **workbench**: Drop dead exec helpers and copy-paste ([#832](https://github.com/posit-dev/vip/pull/832), [`c97e82c`](https://github.com/posit-dev/vip/commit/c97e82c47a38e930926cbdc8bf72d5f84d7c8f08))
+
+
+## v2026.11.1 (2026-11-12)
+
+### Features
+
+- **plugin**: Migrate to pytest-bdd 9 with @requires_* tags ([#819](https://github.com/posit-dev/vip/pull/819), [`27a62f8`](https://github.com/posit-dev/vip/commit/27a62f804d9eadc2b69c1dd1fbd43eb81c681dce))
+
+- **workbench**: Launch IDE sessions via the Workbench API under --api-auth ([#818](https://github.com/posit-dev/vip/pull/818), [`73b8d0c`](https://github.com/posit-dev/vip/commit/73b8d0c4a3738394fc82b02ad9b11bebd4d05b68))
+
+
+## v2026.11.0 (2026-11-05)
+
+### Bug Fixes
+
+- **workbench**: Raise the default session-start timeout to 180s ([#811](https://github.com/posit-dev/vip/pull/811), [`23187a9`](https://github.com/posit-dev/vip/commit/23187a93a443494db171cc34b508bb5e7edddce6))
+
+### Chores
+
+- **deps**: Bump the actions-dependencies group with 4 updates ([#816](https://github.com/posit-dev/vip/pull/816), [`9f6c5c0`](https://github.com/posit-dev/vip/commit/9f6c5c00791fcbed98a560012c7fad90b6ce634e))
+
+### Documentation
+
+- Standardize issue title prefixes and set issue types ([#814](https://github.com/posit-dev/vip/pull/814), [`6c04392`](https://github.com/posit-dev/vip/commit/6c04392d3b54ff48d214570c8b0938abb85df7b3))
+
+- **website**: Drop the Not Yet Covered section from the feature matrix ([#810](https://github.com/posit-dev/vip/pull/810), [`db41cb6`](https://github.com/posit-dev/vip/commit/db41cb6d6db24451b7113d0d0921923c375f166f))
+
+
+## v2026.10.4 (2026-10-29)
+
+### Bug Fixes
+
+- **deps**: Bump filelock to 4.2.4 for six new CVEs ([#805](https://github.com/posit-dev/vip/pull/805), [`15efed4`](https://github.com/posit-dev/vip/commit/15efed449e64d002a9ce98e20b13ed275579c38d))
+
+### Chores
+
+- **deps**: Bump the actions-dependencies group with 4 updates ([#807](https://github.com/posit-dev/vip/pull/807), [`26721a1`](https://github.com/posit-dev/vip/commit/26721a13dbb0e9121d3552d83122622a8e525c40))
+
+- **deps**: Bump the python-dependencies group with 3 updates ([#806](https://github.com/posit-dev/vip/pull/806), [`62fbf7a`](https://github.com/posit-dev/vip/commit/62fbf7aee6b2b097c13fa26703a8a8d2885e253e))
+
+### Documentation
+
+- **connect**: Move retry-frequency claim to a tracking issue ([#804](https://github.com/posit-dev/vip/pull/804), [`1e234c5`](https://github.com/posit-dev/vip/commit/1e234c515378b3383669bf547fe9b9fdb68b04da))
+
+- **website**: Split Getting Started into a quick start and a User Guide ([#799](https://github.com/posit-dev/vip/pull/799), [`49f7b2f`](https://github.com/posit-dev/vip/commit/49f7b2f48f1f01e1c401b95edd17c3c1736dc154))
+
+
 ## v2026.10.3 (2026-10-22)
 
 ### Bug Fixes

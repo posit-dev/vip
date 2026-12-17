@@ -15,6 +15,7 @@ Feature: Workbench Chronicle observability
   Enabling [chronicle] enabled requires chronicle-enabled=1, metrics-enabled=1,
   and workbench-api-admin-enabled=1 in rserver.conf (see vip.toml.example).
 
+  @proves_workbench_chronicle
   Scenario: Chronicle has collected telemetry readable in-session
     Given Chronicle verification is enabled in vip.toml
     And the user is logged in to Workbench

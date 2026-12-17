@@ -13,42 +13,31 @@ where most Playwright-driving code for Workbench lives) because
 Keeping one implementation here means both callers share the exact same
 selection/quit/retry logic instead of drifting apart.
 
-Note: this module imports :class:`~vip_tests.workbench.pages.Homepage` from
-the ``vip_tests`` package for its session-list selectors.  ``vip_tests`` is
-shipped as part of the installed ``posit-vip`` distribution (``vip verify``
-locates it via ``importlib.util.find_spec("vip_tests")``), so this is not a
-test-only import at runtime.  The alternative -- duplicating the raw CSS/XPath
-selectors here -- was rejected because ``Homepage`` already tracks
-version-specific Workbench UI redesigns (see ``Homepage_2026_05``); a second
-copy of those selectors would silently drift out of sync as Workbench's UI
-evolves.
+Note: the Homepage/LoginPage selectors come from
+:mod:`vip.clients.workbench_pages`, and the login keywords and scaled timeouts
+from :mod:`vip.auth.workbench` and :mod:`vip.timeouts`, so this framework module
+has no dependency on ``vip_tests`` (guarded by
+``selftests/test_framework_boundary.py``).
 """
 
 from __future__ import annotations
 
 import logging
 import re
+import time
 
 from playwright.sync_api import Page
 
-from vip.auth.workbench import _on_login_page, wait_for_saml_acs_to_settle
+from vip.auth.workbench import (
+    HOMEPAGE_LOGIN_KEYWORDS,
+    _on_login_page,
+    wait_for_saml_acs_to_settle,
+)
 from vip.clients.workbench import is_vip_session_for_owner
-from vip.timeouts import timeout_scale
-from vip_tests.workbench.pages import Homepage, LoginPage
+from vip.clients.workbench_pages import Homepage, LoginPage
+from vip.timeouts import TIMEOUT_DIALOG_PROBE, TIMEOUT_PAGE_LOAD, TIMEOUT_QUICK
 
 logger = logging.getLogger(__name__)
-
-# Substrings that mark a Workbench login / IdP URL (mirrors the private
-# _LOGIN_KEYWORDS in vip_tests.workbench.login).
-_LOGIN_URL_KEYWORDS = ("sign-in", "login", "auth")
-
-# Mirrors the scaled timeout constants defined in
-# vip_tests/workbench/timeouts.py.  Duplicated (not imported) so this module
-# has no import-time dependency on the test-fixture module; both are computed
-# from the same scaled(...) formula so the values stay numerically identical.
-TIMEOUT_QUICK = int(5_000 * timeout_scale())
-TIMEOUT_PAGE_LOAD = int(15_000 * timeout_scale())
-TIMEOUT_DIALOG_PROBE = int(1_000 * timeout_scale())
 
 _SELECT_PREFIX = "select "
 
@@ -98,7 +87,7 @@ def _complete_sso_if_needed(page: Page) -> bool:
     # logo wait below -- otherwise every expired-auth cleanup attempt would burn
     # TIMEOUT_QUICK waiting for a logo that will never show (PR #492 review).
     try:
-        on_login_page = _on_login_page(page.url, _LOGIN_URL_KEYWORDS)
+        on_login_page = _on_login_page(page.url, HOMEPAGE_LOGIN_KEYWORDS)
     except Exception:  # noqa: BLE001
         return False
     if not on_login_page:
@@ -138,6 +127,14 @@ def _complete_sso_if_needed(page: Page) -> bool:
         return False  # no valid IdP session to complete SSO silently
 
 
+# True once a session row is painted or the homepage's initial session-model fetch
+# (``.../model?timestamp=0``) has finished, i.e. the list can no longer be late.
+_SESSION_LIST_SETTLED_JS = """() => !!document.querySelector("[aria-label^='select ']")
+    || performance.getEntriesByType('resource').some(
+        e => /\\/model\\?timestamp=0(&|$)/.test(e.name) && e.responseEnd > 0)"""
+_NEXT_PAINT_JS = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+
+
 def _wait_for_session_list(page: Page) -> None:
     """Wait for the client-rendered session table before enumerating rows.
 
@@ -148,15 +145,39 @@ def _wait_for_session_list(page: Page) -> None:
     sessions (issue #467).  Wait first for the homepage shell (the New Session
     button, present regardless of session count -- this is the same readiness
     signal ``assert_homepage_loaded`` uses), then for the first session-row
-    checkbox.  If no checkbox appears within the window the homepage is
-    genuinely empty (or still loading), so return quietly and let the caller
-    enumerate zero.  Best-effort: never raises.
+    checkbox *or* the empty-state message, so an account with no sessions
+    returns at once instead of waiting out the timeout.  The empty message only
+    counts once the page's initial session-model fetch has finished (the
+    homepage long-polls, so the network never goes idle); if that cannot be
+    confirmed, keep waiting for a row until the time budget runs out.  If
+    nothing appears, return quietly and let the caller enumerate zero.
+    Best-effort: never raises.
     """
-    for selector in (Homepage.NEW_SESSION_BUTTON, "[aria-label^='select ']"):
-        try:
-            page.locator(selector).first.wait_for(state="visible", timeout=TIMEOUT_PAGE_LOAD)
-        except Exception:  # noqa: BLE001
-            pass
+    started = time.monotonic()
+    try:
+        page.locator(Homepage.NEW_SESSION_BUTTON).first.wait_for(
+            state="visible", timeout=TIMEOUT_PAGE_LOAD
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    rows = page.locator("[aria-label^='select ']")
+    try:
+        rows.or_(page.locator(Homepage.SESSION_LIST_EMPTY)).first.wait_for(
+            state="visible", timeout=TIMEOUT_PAGE_LOAD
+        )
+        if rows.count() > 0:
+            return
+        remaining = TIMEOUT_PAGE_LOAD - int((time.monotonic() - started) * 1000)
+        # Playwright reads timeout=0 as "no timeout", so a spent budget skips the wait.
+        if remaining <= 0:
+            return
+        # Whichever comes first: a row paints, or the model fetch ends with no sessions.
+        page.wait_for_function(_SESSION_LIST_SETTLED_JS, timeout=remaining)
+        if rows.count() == 0:
+            # Let React paint the fetched rows before trusting the empty state.
+            page.evaluate(_NEXT_PAINT_JS)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def quit_vip_sessions_via_ui(

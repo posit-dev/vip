@@ -15,12 +15,12 @@ from __future__ import annotations
 
 import pytest
 
+from vip.clients.workbench_pages import Homepage
 from vip_tests.workbench.conftest import (
     TERMINAL_SESSION_FAILURE_STATES,
     _session_failure_message,
     format_capacity_failure,
 )
-from vip_tests.workbench.pages import Homepage
 
 
 class _FakeStatusLocator:
