@@ -120,7 +120,7 @@ jobs:
       # Start Workbench in Docker
       - name: Start Workbench
         id: workbench
-        uses: posit-dev/with-workbench@2dea54577e6c2ab5914a467cd584236c30ccf461 # main
+        uses: posit-dev/with-workbench@671e90bea98c6059d147b3212f50b69d855657c0 # main
         with:
           license-key: ${{ secrets.WORKBENCH_LICENSE }}
           image: ghcr.io/posit-dev/workbench:${{ matrix.workbench-version }}
@@ -414,7 +414,7 @@ jobs:
       # Stop and remove the Workbench container
       - name: Stop Workbench
         if: always()
-        uses: posit-dev/with-workbench@2dea54577e6c2ab5914a467cd584236c30ccf461 # main
+        uses: posit-dev/with-workbench@671e90bea98c6059d147b3212f50b69d855657c0 # main
         with:
           stop: ${{ steps.workbench.outputs.CONTAINER_ID }}
 
@@ -442,7 +442,7 @@ jobs:
 
       - name: Start Workbench
         id: workbench
-        uses: posit-dev/with-workbench@2dea54577e6c2ab5914a467cd584236c30ccf461 # main
+        uses: posit-dev/with-workbench@671e90bea98c6059d147b3212f50b69d855657c0 # main
         with:
           license-key: ${{ secrets.WORKBENCH_LICENSE }}
           image: ghcr.io/posit-dev/workbench:${{ matrix.workbench-version }}
@@ -635,7 +635,7 @@ jobs:
 
       - name: Stop Workbench
         if: always()
-        uses: posit-dev/with-workbench@2dea54577e6c2ab5914a467cd584236c30ccf461 # main
+        uses: posit-dev/with-workbench@671e90bea98c6059d147b3212f50b69d855657c0 # main
         with:
           stop: ${{ steps.workbench.outputs.CONTAINER_ID }}
 
