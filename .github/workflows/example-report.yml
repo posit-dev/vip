@@ -105,7 +105,7 @@ jobs:
       - name: Start Workbench
         if: steps.wb-license.outputs.available == 'true'
         id: workbench
-        uses: posit-dev/with-workbench@da367f7337b28c6748f7dd43d08706788353be8d # main
+        uses: posit-dev/with-workbench@671e90bea98c6059d147b3212f50b69d855657c0 # main
         with:
           license-key: ${{ secrets.WORKBENCH_LICENSE }}
           image: ghcr.io/posit-dev/workbench:${{ needs.workbench-version.outputs.latest }}
@@ -381,7 +381,7 @@ jobs:
       # Stop Workbench
       - name: Stop Workbench
         if: always() && steps.wb-license.outputs.available == 'true'
-        uses: posit-dev/with-workbench@da367f7337b28c6748f7dd43d08706788353be8d # main
+        uses: posit-dev/with-workbench@671e90bea98c6059d147b3212f50b69d855657c0 # main
         with:
           stop: ${{ steps.workbench.outputs.CONTAINER_ID }}
 
