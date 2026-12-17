@@ -324,7 +324,7 @@ packages, content or other seeded state. Today the smoke set is:
 
 `--smoke` composes with `--categories`, so
 `vip verify --smoke --categories package-manager` selects only Package Manager
-smoke scenarios. It can also compose with `--basic`.
+smoke scenarios, including its health and version checks. It can also compose with `--basic`.
 
 `--smoke` still checks for credentials when Connect or Workbench is configured.
 To smoke-test a deployment with only its URL, add `--no-auth`:
@@ -351,6 +351,8 @@ Workbench sessions. It needs:
 
 - `VIP_TEST_USERNAME` and `VIP_TEST_PASSWORD` for a user that can sign in to
   Connect and Workbench
+- a Connect API key: set `VIP_CONNECT_API_KEY`, or add `--headless-auth` so VIP
+  signs in and creates one
 - a Connect user that can publish content, and the R, Python and Quarto versions
   set in `vip.toml`
 - a Workbench session image with the R version set in `vip.toml`

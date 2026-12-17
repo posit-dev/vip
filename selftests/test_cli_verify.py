@@ -711,7 +711,7 @@ class TestSmokeFlag:
         cfg = tmp_path / "vip.toml"
         cfg.write_text("[general]\n", encoding="utf-8")
         cmd = _capture_cmd(_make_args(config=str(cfg), categories="package-manager", smoke=True))
-        assert _marker_expr(cmd) == "(package_manager) and smoke"
+        assert _marker_expr(cmd) == "((package_manager or requires_package_manager)) and smoke"
 
     def test_smoke_composes_with_basic(self, tmp_path):
         cfg = tmp_path / "vip.toml"

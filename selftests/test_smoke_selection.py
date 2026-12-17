@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from vip.cli.verify import _smoke_marker_expr
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _PRODUCT_TESTS = _REPO_ROOT / "src" / "vip_tests"
 
@@ -20,8 +22,8 @@ _UNAUTHENTICATED = {
 }
 
 
-def _collect_smoke(tmp_path: Path, *extra: str) -> set[str]:
-    """Collect ``-m smoke`` over the product suite and return ``file::test`` ids."""
+def _collect_smoke(tmp_path: Path, *extra: str, marker_expr: str = "smoke") -> set[str]:
+    """Collect ``-m <marker_expr>`` over the product suite and return ``file::test`` ids."""
     config_path = tmp_path / "vip.toml"
     config_path.write_text(
         '[connect]\nurl = "https://connect.example.com"\nversion = "2026.10.0"\n\n'
@@ -40,7 +42,7 @@ def _collect_smoke(tmp_path: Path, *extra: str) -> set[str]:
             "-p",
             "no:randomly",
             "-m",
-            "smoke",
+            marker_expr,
             f"--vip-config={config_path}",
             *extra,
         ],
@@ -67,3 +69,29 @@ def _collect_smoke(tmp_path: Path, *extra: str) -> set[str]:
 def test_smoke_selection(tmp_path, extra, expected):
     """The Connect version check needs an API key, so ``--no-auth`` drops it."""
     assert _collect_smoke(tmp_path, *extra) == expected
+
+
+@pytest.mark.parametrize(
+    ("category", "expected"),
+    [
+        (
+            "connect",
+            {
+                "test_components.py::test_product_server_is_reachable[Connect]",
+                "test_versions.py::test_connect_version",
+            },
+        ),
+        ("workbench", {"test_components.py::test_product_server_is_reachable[Workbench]"}),
+        (
+            "package-manager",
+            {
+                "test_components.py::test_product_server_is_reachable[Package Manager]",
+                "test_versions.py::test_package_manager_version",
+                "test_ui.py::test_homepage_renders_its_core_surfaces",
+            },
+        ),
+    ],
+)
+def test_smoke_category_selects_that_products_checks(tmp_path, category, expected):
+    """``--smoke --categories X`` keeps X's health and version checks under prerequisites/."""
+    assert _collect_smoke(tmp_path, marker_expr=_smoke_marker_expr(category)) == expected

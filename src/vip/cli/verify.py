@@ -133,6 +133,31 @@ def _normalize_categories(expr: str) -> str:
     return result
 
 
+# Product markers whose smoke checks live outside the product's own directory
+# (health and version checks under prerequisites/), tagged @requires_<product>.
+_SMOKE_PRODUCT_MARKERS = ("connect", "workbench", "package_manager")
+
+
+def _smoke_marker_expr(categories: str | None) -> str:
+    """Return the ``-m`` expression for ``--smoke``, optionally narrowed by ``--categories``.
+
+    A product category also matches its ``requires_<product>`` marker, so
+    ``--smoke --categories connect`` picks up the Connect health and version
+    checks, which are tagged ``@requires_connect`` rather than ``@connect``.
+    """
+    if not categories:
+        return "smoke"
+
+    def _widen(match: re.Match[str]) -> str:
+        word = match.group(0)
+        if word in _SMOKE_PRODUCT_MARKERS:
+            return f"({word} or requires_{word})"
+        return word
+
+    widened = _IDENT_RE.sub(_widen, _normalize_categories(categories))
+    return f"({widened}) and smoke"
+
+
 # ---------------------------------------------------------------------------
 # Pre-flight checks on the resolved config
 # ---------------------------------------------------------------------------
@@ -620,9 +645,7 @@ def _run_pytest(
         cmd.append("--vip-allow-unproven")
     cmd.extend(f"--vip-extensions={ext}" for ext in args.extensions or [])
     if getattr(args, "smoke", False):
-        marker_expr = "smoke"
-        if args.categories:
-            marker_expr = f"({_normalize_categories(args.categories)}) and smoke"
+        marker_expr = _smoke_marker_expr(args.categories)
     elif args.categories:
         marker_expr = _normalize_categories(args.categories)
     else:
