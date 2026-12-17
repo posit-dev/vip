@@ -4,7 +4,9 @@ Feature: Product versions match configuration
   I want to verify that the running product versions match the configured expectations
   So that I know the correct software versions are deployed
 
-  @requires_connect
+  # Connect leaves the version out of server_settings for anonymous callers,
+  # so this check needs an API key; @api_auth drops it under --no-auth.
+  @requires_connect @api_auth
   Scenario: Connect version matches configuration
     Given Connect is configured in vip.toml with a version expectation
     When I fetch the Connect server version

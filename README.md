@@ -76,6 +76,12 @@ Fast confidence check — skip the detailed/long-running checks:
 vip verify --config vip.toml --basic
 ```
 
+Smoke check: is each product up? Add `--no-auth` when you only have the URLs:
+
+```bash
+vip verify --config vip.toml --smoke --no-auth
+```
+
 ### Credentials on disk
 
 `--interactive-auth` and `--headless-auth` cache a live session for 4 hours:

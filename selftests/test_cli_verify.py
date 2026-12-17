@@ -719,6 +719,25 @@ class TestSmokeFlag:
         cmd = _capture_cmd(_make_args(config=str(cfg), smoke=True, basic=True))
         assert _marker_expr(cmd) == "(smoke) and not slow"
 
+    @pytest.mark.parametrize("url_arg", ["connect_url", "workbench_url"])
+    def test_smoke_with_only_a_url_needs_no_auth(self, tmp_path, monkeypatch, url_arg):
+        """A URL-only smoke run still needs credentials; --no-auth is the way out."""
+        from vip.errors import ConfigError
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("VIP_CONFIG", raising=False)
+        monkeypatch.delenv("VIP_TEST_USERNAME", raising=False)
+        monkeypatch.delenv("VIP_TEST_PASSWORD", raising=False)
+        monkeypatch.delenv("VIP_CONNECT_API_KEY", raising=False)
+        url = {url_arg: "https://product.example.com"}
+        with pytest.raises(ConfigError) as exc_info:
+            _capture_cmd(_make_args(smoke=True, **url))
+        assert "--no-auth" in str(exc_info.value)
+
+        cmd = _capture_cmd(_make_args(smoke=True, no_auth=True, **url))
+        assert "--no-auth" in cmd
+        assert _marker_expr(cmd) == "smoke"
+
 
 class TestExtraKeepFromArgs:
     """_extra_keep_from_args mirrors --performance-tests into the marker expression."""
