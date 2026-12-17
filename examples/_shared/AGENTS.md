@@ -176,9 +176,10 @@ Registered in `src/vip/plugin/configure.py` (`pytest_configure`):
 | `security` | Security validation test. |
 | `config_hygiene` | Check of VIP's own configuration (opt-in; excluded by default). |
 | `slow` | Detailed/long-running check; excluded by `vip verify --basic`. |
+| `smoke` | Cheap deployment check that needs no seeded state; selected by `vip verify --smoke`. |
 | `min_version(product, version)` | Skip when `product` is below `version`. |
 | `if_applicable` | Skip when the related feature is not configured. |
-| `api_auth` | Test requires only an API key, not browser credentials (relevant under `--api-auth`/`--no-auth`). |
+| `api_auth` | Test requires only an API key, not browser credentials. `--api-auth` keeps it; `--no-auth` drops it. |
 | `rstudio` | Workbench RStudio IDE scenario. |
 | `vscode` | Workbench VS Code IDE scenario. |
 | `jupyter` | Workbench JupyterLab IDE scenario. |

@@ -173,11 +173,15 @@ _AUTH_PRODUCTS = {"connect", "workbench"}
 
 
 def _requires_auth(item: pytest.Item) -> bool:
-    """Return True if *item* requires username/password credentials.
+    """Return True if *item* requires credentials: a login or an API key.
 
-    Only product markers count: ``@requires_*`` tags mean "this product is
-    configured", which credential-free checks such as TLS probes also need.
+    Product markers and ``@api_auth`` count. ``@requires_*`` tags do not: they
+    mean "this product is configured", which credential-free checks such as TLS
+    probes also need. ``@api_auth`` counts because an API key is a credential
+    too, so ``--no-auth`` drops a ``@requires_connect @api_auth`` scenario.
     """
+    if item.get_closest_marker("api_auth") is not None:
+        return True
     return any(item.get_closest_marker(name) is not None for name in _AUTH_PRODUCTS)
 
 

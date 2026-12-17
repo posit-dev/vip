@@ -474,8 +474,8 @@ class TestPluginIntegration:
         result.stdout.fnmatch_lines(["*test_needs_connect PASSED*", "*1 deselected*"])
 
     def test_auth_modes_select_by_marker(self, selftest_pytester):
-        """``--api-auth`` keeps ``@requires_*`` and ``@connect @api_auth`` scenarios and drops plain
-        ``@connect``; ``--no-auth`` keeps only the ``@requires_*`` one.
+        """``--api-auth`` keeps ``@requires_*`` and ``@api_auth`` scenarios and drops plain
+        ``@connect``; ``--no-auth`` keeps only the ``@requires_*`` one without ``@api_auth``.
         """
         selftest_pytester.makefile(
             ".toml",
@@ -492,6 +492,9 @@ class TestPluginIntegration:
                 "    Then it passes\n"
                 "  @connect @api_auth\n"
                 "  Scenario: API key only\n"
+                "    Then it passes\n"
+                "  @requires_connect @api_auth\n"
+                "  Scenario: Configured with API key\n"
                 "    Then it passes\n"
                 "  @connect\n"
                 "  Scenario: Browser login\n"
@@ -510,13 +513,13 @@ class TestPluginIntegration:
             """
         )
         api = selftest_pytester.runpytest("--vip-config=vip.toml", "--api-auth", "-v")
-        api.assert_outcomes(passed=2)
+        api.assert_outcomes(passed=3)
         api.stdout.fnmatch_lines(["*1 deselected*"])
         assert "test_browser_login" not in api.stdout.str()
 
         no_auth = selftest_pytester.runpytest("--vip-config=vip.toml", "--no-auth", "-v")
         no_auth.assert_outcomes(passed=1)
-        no_auth.stdout.fnmatch_lines(["*test_configured_only PASSED*", "*2 deselected*"])
+        no_auth.stdout.fnmatch_lines(["*test_configured_only PASSED*", "*3 deselected*"])
 
     def test_version_skip(self, selftest_pytester):
         selftest_pytester.makefile(

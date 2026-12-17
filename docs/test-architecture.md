@@ -312,6 +312,54 @@ sessions, runtime versions, packages, data sources, and Chronicle.
 runs the Workbench category minus its `@slow` scenarios. The mechanism is
 product-agnostic — tag any feature `@slow` to exclude it from basic runs.
 
+### Deployment smoke checks with `--smoke`
+
+`vip verify --smoke` runs only scenarios tagged `@smoke`. These checks show that
+a configured product is up and its basic pages work. They need no repositories,
+packages, content or other seeded state. Today the smoke set is:
+
+- the health check for each configured product
+- the Connect and Package Manager version checks, when `vip.toml` sets a version
+- the Package Manager homepage
+
+`--smoke` composes with `--categories`, so
+`vip verify --smoke --categories package-manager` selects only Package Manager
+smoke scenarios, including its health and version checks. It can also compose with `--basic`.
+
+`--smoke` still checks for credentials when Connect or Workbench is configured.
+To smoke-test a deployment with only its URL, add `--no-auth`:
+
+```bash
+vip verify --connect-url https://connect.example.com --smoke --no-auth
+```
+
+`--no-auth` drops every scenario that needs a login or an API key. In the smoke
+set that is only the Connect version check, because Connect does not return its
+version to anonymous callers.
+
+The smoke set is separate from `--basic` on purpose: `--basic` removes only
+`@slow` scenarios, while `--smoke` is an explicit positive selection. Do not tag
+a scenario `@smoke` if it needs seeded state, such as repository or package
+content.
+
+### Integration checks with `--basic`
+
+For a fuller check of a new deployment, such as a Kubernetes image build, run
+`vip verify --basic` with test credentials. This runs every default scenario
+except `@slow` ones, so it logs in, deploys content to Connect and launches
+Workbench sessions. It needs:
+
+- `VIP_TEST_USERNAME` and `VIP_TEST_PASSWORD` for a user that can sign in to
+  Connect and Workbench
+- a Connect API key: set `VIP_CONNECT_API_KEY`, or add `--headless-auth` so VIP
+  signs in and creates one
+- a Connect user that can publish content, and the R, Python and Quarto versions
+  set in `vip.toml`
+- a Workbench session image with the R version set in `vip.toml`
+
+Scenarios for features that `vip.toml` does not configure are skipped as not
+applicable.
+
 ## Adding a New Test: Layer-by-Layer Checklist
 
 1. **Layer 1 -- Feature file**: Write the Gherkin scenario with a `@product` tag. Focus on business intent, not implementation.
