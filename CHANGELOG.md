@@ -3,6 +3,41 @@
 > Starting with `2026.7.0`, VIP moves from semantic versioning to calendar versioning (`YYYY.M.PATCH`, e.g. `2026.7.3`), cut on a weekly Thursday train rather than on every merge -- see `docs/development.md` ("Versioning and the release cadence") for the rule and the rationale. If you pin `posit-vip~=0.58` or `posit-vip<1.0`, that pin will stop matching new releases: `2026.7.0` satisfies neither constraint, so resolvers will silently stop selecting updates rather than erroring. Widen the pin (e.g. `posit-vip>=0.58`) to keep receiving releases.
 
 
+## v2026.12.2 (2026-12-17)
+
+### Bug Fixes
+
+- **idp**: Retry a Keycloak TOTP code rejected as already used ([#886](https://github.com/posit-dev/vip/pull/886), [`881daec`](https://github.com/posit-dev/vip/commit/881daec92cc440a1d90653b1556fffdb8835e096))
+
+- **workbench**: Join the session before suspending it ([#888](https://github.com/posit-dev/vip/pull/888), [`6968c7b`](https://github.com/posit-dev/vip/commit/6968c7bf28312b71969a4f2a648e1c65eee993cb))
+
+### Chores
+
+- **deps**: Bump anthropics/claude-code-action from 1.0.292 to 1.0.296 in the actions-dependencies group ([#890](https://github.com/posit-dev/vip/pull/890), [`4a228f2`](https://github.com/posit-dev/vip/commit/4a228f20fd41a1db0c2b5d02c7be48670d99a51b))
+
+- **deps**: Bump the actions-dependencies group with 4 updates ([#879](https://github.com/posit-dev/vip/pull/879), [`e810178`](https://github.com/posit-dev/vip/commit/e810178d258691e16546a297ff2b817bbe97f8dc))
+
+- **deps**: Bump the python-dependencies group with 4 updates ([#889](https://github.com/posit-dev/vip/pull/889), [`fe8883a`](https://github.com/posit-dev/vip/commit/fe8883ac8e85a91ed0564188be407b29aa1a7a10))
+
+- **deps**: Bump the python-dependencies group with 8 updates ([#878](https://github.com/posit-dev/vip/pull/878), [`27d4f75`](https://github.com/posit-dev/vip/commit/27d4f75567fb10e258060fc16b816ef95c4e4918))
+
+### Continuous Integration
+
+- Cache smoke and mock-IdP image builds ([#884](https://github.com/posit-dev/vip/pull/884), [`50aaf0f`](https://github.com/posit-dev/vip/commit/50aaf0f49bf1428788ca49605f019401941777a8))
+
+- **workbench**: Bump with-workbench to raise Docker client timeout ([#891](https://github.com/posit-dev/vip/pull/891), [`75bae6a`](https://github.com/posit-dev/vip/commit/75bae6a33d0c8ec8e592a800992a85c2bd311417))
+
+### Features
+
+- Add deployment smoke test selection ([#797](https://github.com/posit-dev/vip/pull/797), [`20eeb86`](https://github.com/posit-dev/vip/commit/20eeb867093dab9abc048dc01a9a9dee42b52c0f))
+
+### Performance Improvements
+
+- Replace fixed sleeps with ready checks in connect and idp ([#885](https://github.com/posit-dev/vip/pull/885), [`b449de7`](https://github.com/posit-dev/vip/commit/b449de746b86f1b477f30914d9d68556609924af))
+
+- **workbench**: Speed up the sign-out scenario ([#883](https://github.com/posit-dev/vip/pull/883), [`d79fbd2`](https://github.com/posit-dev/vip/commit/d79fbd2e18765c69dd229c1b29ac231794cc1bd0))
+
+
 ## v2026.12.1 (2026-12-10)
 
 ### Bug Fixes
