@@ -287,6 +287,24 @@ vip verify --connect-url https://connect.example.com -- -x --tb=long</code></pre
             </table>
           </div>
 
+          <h3 id="smoke">Smoke checks</h3>
+          <p>
+            Pass <code>--smoke</code> to check only that each configured
+            product is up. It runs each product's health check, the Package
+            Manager homepage, and the Connect and Package Manager version checks
+            when <code>vip.toml</code> sets a version. No smoke check logs in,
+            so a URL is enough:
+          </p>
+          <pre><code>vip verify --connect-url https://connect.example.com --smoke</code></pre>
+          <p>
+            Connect returns its version only to callers with an API key, so
+            the Connect version check needs <code>VIP_CONNECT_API_KEY</code>.
+            Set it, or add <code>--no-auth</code> to skip that check.
+            <code>--smoke</code> works with <code>--categories</code>:
+            <code>--smoke --categories package-manager</code> runs only the
+            Package Manager checks.
+          </p>
+
           <h3 id="troubleshooting">Troubleshooting</h3>
           <p>
             Add <code>--verbose</code> for detailed output, including full
