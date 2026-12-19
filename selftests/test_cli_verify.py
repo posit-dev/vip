@@ -770,6 +770,20 @@ class TestSmokeFlag:
         )
         assert _marker_expr(_capture_cmd(args)) == "smoke"
 
+    def test_smoke_with_an_idp_and_config_extension_skips_the_api_key_check(
+        self, tmp_path, monkeypatch
+    ):
+        """An extension listed in [general] extension_dirs counts as loaded, like --extensions."""
+        self._without_credentials(tmp_path, monkeypatch)
+        cfg = tmp_path / "vip.toml"
+        cfg.write_text(
+            f'[general]\nextension_dirs = ["{tmp_path.as_posix()}"]\n\n'
+            '[auth]\nidp = "snowflake"\n\n'
+            '[connect]\nurl = "https://connect.example.com"\nversion = "2026.10.0"\n',
+            encoding="utf-8",
+        )
+        assert _marker_expr(_capture_cmd(_make_args(config=str(cfg), smoke=True))) == "smoke"
+
     def test_smoke_with_an_idp_and_no_extension_needs_api_key(self, tmp_path, monkeypatch):
         """A built-in IdP only drives the browser login, so it cannot replace the API key."""
         from vip.errors import ConfigError

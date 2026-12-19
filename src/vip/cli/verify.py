@@ -648,7 +648,7 @@ def _run_pytest(
             interactive_auth=args.interactive_auth or args.headless_auth,
             categories=args.categories,
             smoke=getattr(args, "smoke", False),
-            extensions_loaded=bool(args.extensions),
+            extensions_loaded=bool(args.extensions or cfg.extension_dirs),
         )
 
     cmd = [sys.executable, "-m", "pytest", "-v", "--no-header"]
