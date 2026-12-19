@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from vip.cli.verify import _smoke_marker_expr
+from vip.cli.verify import _smoke_marker_expr, _smoke_may_run_connect_version
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _PRODUCT_TESTS = _REPO_ROOT / "src" / "vip_tests"
@@ -95,3 +95,16 @@ def test_smoke_selection(tmp_path, extra, expected):
 def test_smoke_category_selects_that_products_checks(tmp_path, category, expected):
     """``--smoke --categories X`` keeps X's health and version checks under prerequisites/."""
     assert _collect_smoke(tmp_path, marker_expr=_smoke_marker_expr(category)) == expected
+
+
+@pytest.mark.parametrize(
+    "category",
+    ["connect", "prerequisites", "not workbench", "workbench", "package-manager"],
+)
+def test_api_key_check_covers_every_category_that_runs_the_connect_version_check(
+    tmp_path, category
+):
+    """The ``--smoke`` API-key check must not miss a category that runs the version check."""
+    selected = _collect_smoke(tmp_path, marker_expr=_smoke_marker_expr(category))
+    if "test_versions.py::test_connect_version" in selected:
+        assert _smoke_may_run_connect_version(category)

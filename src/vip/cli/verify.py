@@ -158,6 +158,26 @@ def _smoke_marker_expr(categories: str | None) -> str:
     return f"({widened}) and smoke"
 
 
+# The markers on the Connect version check (prerequisites/test_versions.feature),
+# plus ``connect``, which _smoke_marker_expr widens to ``requires_connect``.
+_CONNECT_VERSION_MARKERS = frozenset(
+    {"connect", "requires_connect", "prerequisites", "smoke", "api_auth"}
+)
+
+
+def _smoke_may_run_connect_version(categories: str | None) -> bool:
+    """Return False only when *categories* certainly leaves out the Connect version check.
+
+    *categories* is the ``--smoke --categories`` expression. It certainly leaves
+    the check out when it has no ``not`` and none of its terms is a marker the
+    check has. Anything else, such as ``not workbench``, may select it.
+    """
+    if not categories:
+        return True
+    tokens = re.findall(r"\w+", _normalize_categories(categories))
+    return "not" in tokens or any(tok in _CONNECT_VERSION_MARKERS for tok in tokens)
+
+
 # ---------------------------------------------------------------------------
 # Pre-flight checks on the resolved config
 # ---------------------------------------------------------------------------
@@ -182,6 +202,7 @@ def _check_credentials(
     interactive_auth: bool,
     categories: str | None,
     smoke: bool = False,
+    extensions_loaded: bool = False,
 ) -> None:
     """Exit early when products are configured but credentials are missing.
 
@@ -209,16 +230,16 @@ def _check_credentials(
 
     # No smoke scenario logs in. The Connect version check runs only when a
     # version is configured, and needs an API key because Connect leaves its
-    # version out of server_settings for anonymous callers. With an IdP
-    # configured, an extension may register client auth for it (vip.client_auth)
-    # in place of the key; that happens inside pytest, so connect_client checks it.
+    # version out of server_settings for anonymous callers. An extension may
+    # register client auth for the configured IdP (vip.client_auth) in place of
+    # the key; that happens inside pytest, so connect_client checks it.
     if smoke:
         if (
             cfg.connect.is_configured
             and cfg.connect.version
             and not cfg.connect.api_key
-            and not _config_idp(cfg)
-            and _category_selected("connect")
+            and not (_config_idp(cfg) and extensions_loaded)
+            and _smoke_may_run_connect_version(categories)
         ):
             raise ConfigError(
                 "The Connect version check needs an API key.\n"
@@ -627,6 +648,7 @@ def _run_pytest(
             interactive_auth=args.interactive_auth or args.headless_auth,
             categories=args.categories,
             smoke=getattr(args, "smoke", False),
+            extensions_loaded=bool(args.extensions),
         )
 
     cmd = [sys.executable, "-m", "pytest", "-v", "--no-header"]

@@ -335,8 +335,11 @@ vip verify --connect-url https://connect.example.com --smoke
 
 The Connect version check needs an API key, because Connect does not return its
 version to anonymous callers. When `vip.toml` sets a Connect version, `--smoke`
-stops before running pytest unless `VIP_CONNECT_API_KEY` is set or `[auth] idp`
-is set (an extension can register client auth for the IdP in place of the key).
+stops before running pytest unless `VIP_CONNECT_API_KEY` is set. It also skips
+this check when `[auth] idp` is set and `--extensions` loads an extension,
+because an extension can register client auth for the IdP in place of the key.
+The check applies whenever `--categories` may select the Connect version check,
+including `prerequisites` and expressions with `not`.
 Set the key, or add `--no-auth`, which drops that check. `--no-auth` drops
 scenarios tagged `@connect`, `@workbench` or `@api_auth`, and in the smoke set
 that is only the Connect version check.
