@@ -181,11 +181,13 @@ def _check_credentials(
     *,
     interactive_auth: bool,
     categories: str | None,
+    smoke: bool = False,
 ) -> None:
     """Exit early when products are configured but credentials are missing.
 
     When *categories* is provided, only check products whose marker appears
     in the expression.  Without categories all configured products are checked.
+    With *smoke*, only check the credential the smoke set uses.
     """
     if interactive_auth:
         return
@@ -204,6 +206,22 @@ def _check_credentials(
             if tok == marker and (i == 0 or tokens[i - 1] != "not"):
                 return True
         return False
+
+    # No smoke scenario logs in. The Connect version check runs only when a
+    # version is configured, and needs an API key because Connect leaves its
+    # version out of server_settings for anonymous callers.
+    if smoke:
+        if (
+            cfg.connect.is_configured
+            and cfg.connect.version
+            and not cfg.connect.api_key
+            and _category_selected("connect")
+        ):
+            raise ConfigError(
+                "The Connect version check needs an API key.\n"
+                "Set VIP_CONNECT_API_KEY, or use --no-auth to skip the version check."
+            )
+        return
 
     # Connect tests include UI login and user-management scenarios that use
     # VIP_TEST_USERNAME/VIP_TEST_PASSWORD even when VIP_CONNECT_API_KEY is set,
@@ -605,6 +623,7 @@ def _run_pytest(
             cfg,
             interactive_auth=args.interactive_auth or args.headless_auth,
             categories=args.categories,
+            smoke=getattr(args, "smoke", False),
         )
 
     cmd = [sys.executable, "-m", "pytest", "-v", "--no-header"]
