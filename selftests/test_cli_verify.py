@@ -758,6 +758,17 @@ class TestSmokeFlag:
         )
         assert _marker_expr(_capture_cmd(args)) == "smoke"
 
+    def test_smoke_with_an_idp_skips_the_api_key_check(self, tmp_path, monkeypatch):
+        """An extension can register client auth for the IdP, which replaces the API key."""
+        self._without_credentials(tmp_path, monkeypatch)
+        args = _make_args(
+            smoke=True,
+            idp="snowflake",
+            connect_url="https://connect.example.com",
+            connect_version="2026.10.0",
+        )
+        assert _marker_expr(_capture_cmd(args)) == "smoke"
+
     def test_smoke_other_category_skips_the_api_key_check(self, tmp_path, monkeypatch):
         """--smoke --categories workbench never runs the Connect version check."""
         self._without_credentials(tmp_path, monkeypatch)

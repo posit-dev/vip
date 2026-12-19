@@ -209,12 +209,15 @@ def _check_credentials(
 
     # No smoke scenario logs in. The Connect version check runs only when a
     # version is configured, and needs an API key because Connect leaves its
-    # version out of server_settings for anonymous callers.
+    # version out of server_settings for anonymous callers. With an IdP
+    # configured, an extension may register client auth for it (vip.client_auth)
+    # in place of the key; that happens inside pytest, so connect_client checks it.
     if smoke:
         if (
             cfg.connect.is_configured
             and cfg.connect.version
             and not cfg.connect.api_key
+            and not _config_idp(cfg)
             and _category_selected("connect")
         ):
             raise ConfigError(
