@@ -62,6 +62,7 @@ TRIAGED_FILES = [
     "workbench/test_jobs.py",
     "workbench/test_packages.py",
     "workbench/test_publish_to_connect.py",
+    "workbench/test_quarto_pdf.py",
     "workbench/test_runtime_versions.py",
     "workbench/test_session_capacity.py",
     "workbench/test_session_capacity_k8s.py",

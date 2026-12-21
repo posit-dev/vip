@@ -64,6 +64,7 @@ AREA_NAMES: dict[str, str] = {
     "test_packages": "Package Installation",
     "test_private_repos": "Private Repositories",
     "test_repos": "Package Repositories",
+    "test_quarto_pdf": "Quarto PDF Rendering",
     "test_resource_usage": "Resource Usage",
     "test_resources": "Server Health",
     "test_runtime_versions": "Runtime Versions",
