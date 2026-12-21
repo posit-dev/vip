@@ -122,6 +122,48 @@ class TestReviewChangesWindow:
         dialog.get_by_role.return_value.click.assert_called_once()
 
 
+class TestDiagnosticsRedaction:
+    TOKEN_URL = "https://x-token-auth:sekret123@git.example.com/vip/repo.git"
+
+    def _page(self):
+        window = MagicMock()
+        window.url = "https://example.com/popup"
+        window.content.return_value = f"<pre>{self.TOKEN_URL}</pre>"
+        window.locator.return_value.aria_snapshot.return_value = f"- text: {self.TOKEN_URL}"
+        page = MagicMock()
+        page.context.pages = [window]
+        return page, window
+
+    def test_saved_files_and_message_never_hold_the_token(self, tmp_path: Path):
+        page, _ = self._page()
+        with pytest.raises(AssertionError) as caught, capture_on_failure(page, "step", tmp_path):
+            raise RuntimeError(f"clone {self.TOKEN_URL} failed")
+        assert "sekret123" not in str(caught.value)
+        for path in tmp_path.iterdir():
+            assert "sekret123" not in path.read_text(encoding="utf-8")
+
+    def test_screenshots_mask_the_console_and_terminal(self, tmp_path: Path):
+        page, window = self._page()
+        with pytest.raises(AssertionError), capture_on_failure(page, "step", tmp_path):
+            raise RuntimeError("boom")
+        masked = [c.args[0] for c in window.locator.call_args_list if c.args]
+        assert "#rstudio_workbench_panel_console" in masked
+        assert "#rstudio_shell_widget" in masked
+        assert window.screenshot.call_args.kwargs["mask"]
+
+    def test_progress_failure_text_hides_the_token(self, monkeypatch):
+        monkeypatch.setattr(
+            "vip_tests.workbench.pages.rstudio_git_pane.expect", lambda _locator: MagicMock()
+        )
+        review = ReviewChangesWindow(MagicMock())
+        review.window.get_by_role.return_value.last.inner_text.return_value = (
+            f"fatal: {self.TOKEN_URL} denied"
+        )
+        with pytest.raises(AssertionError) as caught:
+            review._finish_progress(1000)
+        assert "sekret123" not in str(caught.value)
+
+
 class TestCaptureOnFailure:
     def _page(self):
         window = MagicMock()

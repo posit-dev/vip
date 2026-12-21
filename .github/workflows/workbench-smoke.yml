@@ -426,9 +426,10 @@ jobs:
           if not token:
               sys.exit("no Git token to redact; the Git server step did not produce one")
           paths = [pathlib.Path("smoke-results.xml")]
-          diagnostics = pathlib.Path("git-ops-diagnostics")
-          if diagnostics.is_dir():
-              paths += [p for p in diagnostics.rglob("*") if p.is_file() and p.suffix != ".png"]
+          for name in ("git-ops-diagnostics", "git-pane-diagnostics"):
+              diagnostics = pathlib.Path(name)
+              if diagnostics.is_dir():
+                  paths += [p for p in diagnostics.rglob("*") if p.is_file() and p.suffix != ".png"]
           for path in paths:
               text = path.read_text(encoding="utf-8", errors="replace")
               path.write_text(text.replace(token, "***"), encoding="utf-8")

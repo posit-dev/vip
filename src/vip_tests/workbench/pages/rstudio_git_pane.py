@@ -25,7 +25,14 @@ from pathlib import Path
 from playwright.sync_api import Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
+from vip_tests.workbench.git_diagnostics import redact
+from vip_tests.workbench.pages.console_pane import ConsolePaneSelectors
+
 DIAGNOSTICS_DIR = Path("git-pane-diagnostics")
+
+# Regions that can show the typed command, and so the token, in a screenshot; they are painted
+# over because an image cannot be scrubbed the way the text is.
+_MASKED_SELECTORS = (ConsolePaneSelectors.OUTPUT, ConsolePaneSelectors.SHELL, ".xterm")
 
 # A progress dialog that reports one of these never completed the Git command.
 _FAILURE_MARKERS = ("fatal:", "error:", "rejected", "authentication failed")
@@ -181,7 +188,7 @@ class ReviewChangesWindow:
         lowered = output.lower()
         failed = [m for m in _FAILURE_MARKERS if m in lowered]
         if failed:
-            raise AssertionError(f"The Git command reported {failed}. Output: {output!r}")
+            raise AssertionError(f"The Git command reported {failed}. Output: {redact(output)!r}")
         self.close_button.click(timeout=timeout)
         return output
 
@@ -199,7 +206,7 @@ def capture_on_failure(page: Page, label: str, directory: Path | None = None) ->
         yield
     except Exception as exc:
         raise AssertionError(
-            f"{label} failed: {exc!r}\n{_save_diagnostics(page, label, directory)}"
+            redact(f"{label} failed: {exc!r}\n{_save_diagnostics(page, label, directory)}")
         ) from exc
 
 
@@ -220,9 +227,13 @@ def _save_diagnostics(page: Page, label: str, directory: Path | None) -> str:
     for index, window in enumerate(windows):
         base = target / f"{stamp}-window{index}"
         try:
-            window.screenshot(path=str(base.with_suffix(".png")), full_page=True)
-            base.with_suffix(".html").write_text(window.content(), encoding="utf-8")
-            snapshot = window.locator("body").aria_snapshot()
+            window.screenshot(
+                path=str(base.with_suffix(".png")),
+                full_page=True,
+                mask=[window.locator(selector) for selector in _MASKED_SELECTORS],
+            )
+            base.with_suffix(".html").write_text(redact(window.content()), encoding="utf-8")
+            snapshot = redact(window.locator("body").aria_snapshot())
             base.with_suffix(".aria.txt").write_text(snapshot, encoding="utf-8")
             lines.append(
                 f"window {index} ({window.url}) accessibility snapshot:\n{snapshot[:4000]}"

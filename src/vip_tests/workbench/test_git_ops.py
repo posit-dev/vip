@@ -550,7 +550,7 @@ _TIMEOUT_PROJECT_OPEN = int(180_000 * timeout_scale())
 
 
 @when("I create a branch that tracks the remote in the RStudio terminal")
-def tracked_branch_rstudio(page: Page, git_session_ctx: dict, _wb_git_cleanup_state: dict):
+def tracked_branch_rstudio(page: Page, git_session_ctx: dict, git_cfg, _wb_git_cleanup_state: dict):
     """Clone if still deferred, then branch and push with upstream set for the pane's Push."""
     clone_dir = git_session_ctx["clone_dir"]
     branch = _make_branch_name()
@@ -560,6 +560,9 @@ def tracked_branch_rstudio(page: Page, git_session_ctx: dict, _wb_git_cleanup_st
     # A scenario that supports pushing defers its clone to the first command that needs it.
     clone_command = git_session_ctx.pop("clone_command", None)
     clone_prefix = f"{clone_command} && " if clone_command else ""
+    # Registered before the push so a later failure still leaves the branch to the safety net.
+    auth_url = _inject_token_into_url(git_cfg.clone_url, git_cfg.token)
+    _wb_git_cleanup_state["pending"].append((auth_url, branch))
     terminal_run(
         page,
         f"{clone_prefix}cd {q_clone_dir} && git config user.email vip@posit.co && "
@@ -604,12 +607,10 @@ def commit_from_git_pane(page: Page, git_session_ctx: dict):
 
 
 @when("I push the commit from the RStudio Git pane")
-def push_from_git_pane(page: Page, git_session_ctx: dict, git_cfg, _wb_git_cleanup_state: dict):
+def push_from_git_pane(page: Page, git_session_ctx: dict):
     with capture_on_failure(page, "pane-push"):
         git_session_ctx["review_window"].push(_TIMEOUT_GIT_NETWORK)
         save_snapshot(page, "review-pushed")
-    auth_url = _inject_token_into_url(git_cfg.clone_url, git_cfg.token)
-    _wb_git_cleanup_state["pending"].append((auth_url, git_session_ctx["branch"]))
 
 
 @then("the remote branch holds the commit made in the Git pane")
@@ -671,6 +672,23 @@ def pushed_branch_exists(git_session_ctx: dict):
 # ---------------------------------------------------------------------------
 
 
+def _delete_branch_in_session(page: Page, git_session_ctx: dict, readback_lang: str) -> bool:
+    """Delete the pushed branch from the clone's origin through the terminal; True on success."""
+    clone_dir = shlex.quote(git_session_ctx["clone_dir"])
+    branch = shlex.quote(git_session_ctx["branch"])
+    try:
+        _git_terminal(
+            page,
+            "delete",
+            f"cd {clone_dir} && GIT_TERMINAL_PROMPT=0 git push origin --delete {branch}",
+            timeout=_TIMEOUT_GIT_NETWORK,
+            readback_lang=readback_lang,
+        )
+    except ExecError:
+        return False
+    return True
+
+
 def _delete_remote_branch(
     page: Page,
     git_session_ctx: dict,
@@ -688,11 +706,17 @@ def _delete_remote_branch(
             f"Refusing to delete protected branch {branch!r}. "
             "Test branches must use the vip-<timestamp> naming convention."
         )
-    # The delete ran as the last stage of the push command. If it did not succeed, the branch
-    # stays registered and the session-level safety net tries again.
-    stage = git_session_ctx.get("stages", {}).get("delete")
-    if stage is None or stage[0] != 0:
-        return
+    stages = git_session_ctx.get("stages")
+    if stages is None:
+        # No push command ran (the Git pane scenario pushes through the IDE), so delete here.
+        if not _delete_branch_in_session(page, git_session_ctx, readback_lang):
+            return
+    else:
+        # The delete ran as the last stage of the push command. If it did not succeed, the
+        # branch stays registered and the session-level safety net tries again.
+        stage = stages.get("delete")
+        if stage is None or stage[0] != 0:
+            return
 
     # Mark as cleaned up so the session-level safety net skips this branch
     pending = _wb_git_cleanup_state.get("pending", [])

@@ -139,6 +139,52 @@ def test_branch_and_commit_only_plan_and_push_runs_one_terminal_command(monkeypa
     assert state["pending"] == []
 
 
+class TestGitPaneScenarioCleanup:
+    def _ctx(self):
+        return {"clone_dir": "/tmp/vip_git_gw0/repo", "branch": "vip-1"}
+
+    def test_tracked_branch_registers_the_branch_before_pushing(self, monkeypatch):
+        state: dict = {"pending": []}
+        seen: list = []
+
+        def fake_terminal_run(page, cmd, timeout=30_000, *, readback_lang="r"):
+            seen.append(list(state["pending"]))
+            raise git_ops.ExecError("push failed")
+
+        monkeypatch.setattr(git_ops, "terminal_run", fake_terminal_run)
+        cfg = _FakeGitCfg("https://git.example.com/vip/repo.git", "tok")
+        ctx = {"clone_dir": "/tmp/vip_git_gw0/repo"}
+        with pytest.raises(git_ops.ExecError):
+            git_ops.tracked_branch_rstudio(object(), ctx, cfg, state)
+        assert len(seen[0]) == 1
+        assert seen[0][0][1] == ctx["branch"]
+        assert state["pending"] == seen[0]
+
+    def test_delete_step_deletes_in_session_and_clears_pending_on_success(self, monkeypatch):
+        calls: list[str] = []
+        monkeypatch.setattr(git_ops, "terminal_run", lambda page, cmd, **k: calls.append(cmd) or "")
+        ctx = self._ctx()
+        state = {"pending": [("https://x-token-auth:tok@h/r.git", "vip-1")]}
+        git_ops._delete_remote_branch(
+            object(), ctx, _FakeGitCfg("https://h/r.git", "tok"), "r", state
+        )
+        assert len(calls) == 1
+        assert "git push origin --delete vip-1" in calls[0]
+        assert state["pending"] == []
+
+    def test_delete_step_keeps_the_branch_registered_when_deletion_fails(self, monkeypatch):
+        def failing(page, cmd, **k):
+            raise git_ops.ExecError("denied")
+
+        monkeypatch.setattr(git_ops, "terminal_run", failing)
+        monkeypatch.setattr(git_ops, "save_terminal_diagnostics", lambda *a, **k: None)
+        state = {"pending": [("https://x-token-auth:tok@h/r.git", "vip-1")]}
+        git_ops._delete_remote_branch(
+            object(), self._ctx(), _FakeGitCfg("https://h/r.git", "tok"), "r", state
+        )
+        assert state["pending"] == [("https://x-token-auth:tok@h/r.git", "vip-1")]
+
+
 def test_a_failed_stage_names_the_stage_and_hides_the_token(monkeypatch):
     out = "@@VIP:config:0:;;branch:0:;;file:0:;;commit:0:;;"
     out += "push:128:fatal: https://x-token-auth:sekret@h/r.git denied;;@@END"
