@@ -16,7 +16,8 @@ from vip.clients.connect_pages import Dashboard, LoginPage
 from vip_tests.connect.conftest import (
     assert_authenticated,
     assert_not_authenticated,
-    is_login_form_test,
+    native_form_provider,
+    starts_signed_out,
 )
 
 
@@ -50,15 +51,27 @@ class _FakeNode:
 
 
 @pytest.mark.parametrize(
-    "originalname", ["test_connect_login_ui", "test_connect_login_wrong_password"]
+    ("originalname", "provider", "expected"),
+    [
+        ("test_connect_login_ui", "password", True),
+        ("test_connect_login_wrong_password", "password", True),
+        ("test_connect_login_wrong_password", "ldap", True),
+        ("test_connect_login_wrong_password", "oidc", False),
+        ("test_connect_login_ui", "ldap", False),
+        ("test_connect_login_ui", "oidc", False),
+        ("test_connect_login_api", "password", False),
+    ],
 )
-def test_login_form_tests_match_a_browser_parametrized_node_name(originalname):
-    # pytest-playwright names the node "<function>[chromium]".
-    assert is_login_form_test(_FakeNode(f"{originalname}[chromium]", originalname))
+def test_which_connect_scenarios_start_signed_out(originalname, provider, expected):
+    node = _FakeNode(f"{originalname}[chromium]", originalname)
+    assert starts_signed_out(node, provider) is expected
 
 
-def test_other_connect_tests_are_not_login_form_tests():
-    assert not is_login_form_test(_FakeNode("test_connect_login_api", "test_connect_login_api"))
+@pytest.mark.parametrize(
+    ("provider", "expected"), [("password", True), ("ldap", True), ("oidc", False), ("saml", False)]
+)
+def test_ldap_counts_as_a_native_password_form(provider, expected):
+    assert native_form_provider(provider) is expected
 
 
 def test_unauthenticated_login_page_is_not_authenticated():

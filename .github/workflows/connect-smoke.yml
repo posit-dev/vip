@@ -105,8 +105,8 @@ jobs:
       || github.event_name == 'workflow_dispatch'
     name: Smoke test against Connect ${{ matrix.connect-version }}
     runs-on: ubuntu-latest
-    # Measured ~3.8 min median.
-    timeout-minutes: 10
+    # Gate measured ~3.8 min median; the full tier adds a scheduled-render wait of up to 3 min.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -250,7 +250,8 @@ jobs:
       #          reaches out to public PPM. Kept off the gate deliberately; a PPM
       #          outage should page the nightly, not block every merge. It also
       #          adds the slow Quarto PDF render (LuaLaTeX builds its font cache
-      #          on first use).
+      #          on first use) and the scheduled-content scenario, which waits up
+      #          to three minutes for Connect to render a one-minute schedule.
       - name: Run Connect smoke tests
         run: |
           files="
@@ -274,6 +275,7 @@ jobs:
             files="${files}
               src/vip_tests/cross_product/test_integration.py
               src/vip_tests/connect/test_quarto_pdf.py
+              src/vip_tests/connect/test_scheduled_content.py
             "
           fi
           # shellcheck disable=SC2086 # word splitting is how the file list is passed
@@ -361,10 +363,206 @@ jobs:
         with:
           stop: ${{ steps.connect.outputs.CONTAINER_ID }}
 
+  # TLS-terminated Connect: the HTTPS and SSL suites skip on the plain-HTTP
+  # deployment above (they only apply to an https:// URL), so this job puts an
+  # nginx proxy with a throwaway CA in front of Connect and runs them for real.
+  # Nightly and manual only; the PR gate stays on plain HTTP.
+  connect-tls:
+    needs: [set-matrix]
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: TLS test against Connect ${{ needs.set-matrix.outputs.latest }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # CONNECT_SERVER_ADDRESS is the public URL Connect puts in redirects and
+      # links; behind the proxy that is the HTTPS one.
+      - name: Start Connect
+        id: connect
+        uses: posit-dev/with-connect@4f26a6a301716789d6451cc3afd878afdd52189b # main
+        with:
+          image: ghcr.io/posit-dev/connect:${{ needs.set-matrix.outputs.latest }}
+          license: ${{ secrets.CONNECT_LICENSE }}
+          env: |
+            CONNECT_SERVER_ADDRESS=https://localhost
+
+      - name: Check for license errors
+        if: failure() && steps.connect.outcome == 'failure'
+        uses: ./.github/actions/check-license-errors
+        with:
+          product: Connect
+          secret-name: CONNECT_LICENSE
+          image: ghcr.io/posit-dev/connect:${{ needs.set-matrix.outputs.latest }}
+          error-pattern: expired|invalid|unable
+
+      - name: Set up VIP
+        uses: ./.github/actions/setup-vip
+
+      # with-connect maps Connect to 3939 unless that port is taken; the proxy
+      # container reaches it through the host gateway.
+      - name: Find the Connect port
+        run: echo "UPSTREAM=host.docker.internal:${CONNECT_SERVER##*:}" >> "${GITHUB_ENV}"
+        env:
+          CONNECT_SERVER: ${{ steps.connect.outputs.CONNECT_SERVER }}
+
+      # The proxy's CA is trusted, never bypassed: no [tls] insecure anywhere,
+      # so the suites verify the certificate the way a real deployment's
+      # clients do. ca_bundle covers httpx; the SSL checks build their own
+      # context, which reads SSL_CERT_FILE, so the test steps set that too.
+      - name: Start the TLS proxy in front of Connect
+        run: |
+          # The runner image ships apache2 and nginx; stop them if they hold
+          # the proxy's ports, and print whatever still listens there.
+          sudo systemctl stop apache2 nginx 2> /dev/null || true
+          sudo ss -ltnp 'sport = :80 or sport = :443' || true
+          scripts/ci/start-tls-proxy.sh "${RUNNER_TEMP}/tls" "${UPSTREAM}"
+          for _ in $(seq 1 30); do
+            curl -fsS --cacert "${RUNNER_TEMP}/tls/ca.crt" https://localhost/__ping__ > /dev/null && exit 0
+            sleep 2
+          done
+          echo "::error title=Proxy not serving::Connect did not answer through the TLS proxy."
+          docker logs vip-tls-proxy || true
+          exit 1
+
+      - name: Configure VIP for TLS Connect
+        run: |
+          cat > vip.toml << EOF
+          [general]
+          deployment_name = "CI Connect TLS"
+
+          [connect]
+          enabled = true
+          url = "https://localhost"
+
+          [tls]
+          ca_bundle = "${RUNNER_TEMP}/tls/ca.crt"
+          EOF
+          # Same file without the CA: the proxy's certificate is then untrusted.
+          sed '/^\[tls\]/,$d' vip.toml > vip-untrusted.toml
+          if grep -q insecure vip.toml; then
+            echo "::error::vip.toml must not set tls.insecure"
+            exit 1
+          fi
+
+      - name: Run the HTTPS and SSL suites
+        run: |
+          SSL_CERT_FILE="${RUNNER_TEMP}/tls/ca.crt" uv run --no-sync pytest \
+            src/vip_tests/security/test_https.py \
+            src/vip_tests/cross_product/test_ssl.py \
+            -v \
+            --vip-config=vip.toml \
+            --junitxml=tls-results.xml
+
+      # A green run made of skips proves nothing (these suites skip on a plain
+      # http:// URL), so name the checks that must have really passed.
+      - name: Require the checks to pass rather than skip
+        run: |
+          uv run --no-sync python scripts/ci/expect_green.py tls-results.xml \
+            "test_product_enforces_https[Connect]" \
+            "test_product_response_headers_are_checked_for_version_disclosure[Connect]" \
+            "test_ssl_certificate_is_valid_for_product[Connect]" \
+            "test_http_redirects_to_https_for_product[Connect]" \
+            "test_tls_12_or_higher_is_enforced_for_product[Connect]"
+
+      # A check that passes against a broken proxy proves nothing (#625). Replace
+      # the proxy with four broken ones and require the matching checks to go red.
+      - name: Require the checks to fail against a broken proxy
+        env:
+          TLS_DIR: ${{ runner.temp }}/tls
+        run: |
+          broken() { # name cert http config
+            scripts/ci/start-tls-proxy.sh "${TLS_DIR}" "${UPSTREAM}" "$2" "$3"
+            sleep 2
+            if [ "$1" = untrusted ]; then
+              uv run --no-sync pytest src/vip_tests/security/test_https.py \
+                src/vip_tests/cross_product/test_ssl.py -n0 --vip-config="$4" \
+                --junitxml="red-$1.xml" || true
+            else
+              SSL_CERT_FILE="${TLS_DIR}/ca.crt" uv run --no-sync pytest \
+                src/vip_tests/security/test_https.py src/vip_tests/cross_product/test_ssl.py \
+                -n0 --vip-config="$4" --junitxml="red-$1.xml" || true
+            fi
+          }
+          status=0
+          cert="test_ssl_certificate_is_valid_for_product[Connect]"
+          tls="test_tls_12_or_higher_is_enforced_for_product[Connect]"
+          broken untrusted good redirect vip-untrusted.toml
+          uv run --no-sync python scripts/ci/expect_red.py --message CERTIFICATE_VERIFY_FAILED red-untrusted.xml "${cert}" "${tls}" || status=1
+          broken expired expired redirect vip.toml
+          uv run --no-sync python scripts/ci/expect_red.py --message expired red-expired.xml "${cert}" "${tls}" || status=1
+          broken short short redirect vip.toml
+          uv run --no-sync python scripts/ci/expect_red.py --message "expires in" red-short.xml "${cert}" || status=1
+          broken plain good serve vip.toml
+          uv run --no-sync python scripts/ci/expect_red.py red-plain.xml \
+            "test_product_enforces_https[Connect]" \
+            "test_http_redirects_to_https_for_product[Connect]" || status=1
+          exit "${status}"
+
+      # Chromium keeps its own trust store (NSS), apart from the system one.
+      # It must reject the proxy's certificate until the CA is imported there,
+      # then load Connect over HTTPS without ignore_https_errors.
+      - name: Check Chromium trusts the CA
+        env:
+          TLS_DIR: ${{ runner.temp }}/tls
+        run: |
+          scripts/ci/start-tls-proxy.sh "${TLS_DIR}" "${UPSTREAM}"
+          sleep 2
+          cat > browser-probe.py << 'EOF'
+          import sys
+          from playwright.sync_api import Error, sync_playwright
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              try:
+                  response = browser.new_page().goto("https://localhost/__ping__")
+                  print(f"loaded: HTTP {response.status}")
+                  sys.exit(0 if response.ok else 1)
+              except Error as exc:
+                  first = str(exc).splitlines()[0]
+                  print(f"failed: {first}")
+                  sys.exit(3 if "ERR_CERT_AUTHORITY_INVALID" in first else 4)
+              finally:
+                  browser.close()
+          EOF
+          status=0
+          uv run --no-sync python browser-probe.py || status=$?
+          if [ "${status}" -ne 3 ]; then
+            echo "::error title=Chromium trusted an unknown CA::Expected net::ERR_CERT_AUTHORITY_INVALID (exit 3), got exit ${status}; any other error does not show the certificate was rejected."
+            exit 1
+          fi
+          sudo apt-get install -y -qq --no-install-recommends libnss3-tools
+          mkdir -p "${HOME}/.pki/nssdb"
+          certutil -d "sql:${HOME}/.pki/nssdb" -N --empty-password
+          certutil -d "sql:${HOME}/.pki/nssdb" -A -t "C,," -n vip-ci-ca -i "${TLS_DIR}/ca.crt"
+          uv run --no-sync python browser-probe.py
+
+      - name: Upload test results
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: connect-tls-results
+          path: |
+            tls-results.xml
+            red-*.xml
+
+      - name: Stop the TLS proxy
+        if: always()
+        run: docker rm -f vip-tls-proxy || true
+
+      - name: Stop Connect
+        if: always() && steps.connect.outputs.CONTAINER_ID != ''
+        uses: posit-dev/with-connect@4f26a6a301716789d6451cc3afd878afdd52189b # main
+        with:
+          stop: ${{ steps.connect.outputs.CONTAINER_ID }}
+
   status:
     name: Connect Smoke Tests Status
     if: always()
-    needs: [changes, set-matrix, connect-smoke]
+    needs: [changes, set-matrix, connect-smoke, connect-tls]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -383,6 +581,7 @@ jobs:
           relevant: ${{ needs.changes.outputs.relevant }}
           suites: |
             Connect smoke tests|${{ needs.connect-smoke.result }}
+            ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('Connect TLS tests|{0}', needs.connect-tls.result) || '' }}
 
       # Nightly failures have no PR author to notice them; file (or update) a
       # tracking issue instead of failing silently. Never fires on push/pull_request
