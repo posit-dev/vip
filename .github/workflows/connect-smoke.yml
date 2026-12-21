@@ -248,7 +248,9 @@ jobs:
       #   full — schedule/dispatch. Adds the cross-product suite, which needs the
       #          [package_manager] URL written by the config step above and so
       #          reaches out to public PPM. Kept off the gate deliberately; a PPM
-      #          outage should page the nightly, not block every merge.
+      #          outage should page the nightly, not block every merge. It also
+      #          adds the slow Quarto PDF render (LuaLaTeX builds its font cache
+      #          on first use).
       - name: Run Connect smoke tests
         run: |
           files="
@@ -271,6 +273,7 @@ jobs:
             echo "::notice::Including the cross-product suite; this tier depends on public PPM."
             files="${files}
               src/vip_tests/cross_product/test_integration.py
+              src/vip_tests/connect/test_quarto_pdf.py
             "
           fi
           # shellcheck disable=SC2086 # word splitting is how the file list is passed
