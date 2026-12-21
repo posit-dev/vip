@@ -133,7 +133,7 @@ def test_branch_and_commit_run_as_one_terminal_command(monkeypatch):
         "git commit",
     ]
     assert [cmd.index(part) for part in order] == sorted(cmd.index(part) for part in order)
-    assert timeout > 30_000
+    assert timeout == git_ops._TIMEOUT_GIT_NETWORK
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="runs the clone command in a POSIX shell")
