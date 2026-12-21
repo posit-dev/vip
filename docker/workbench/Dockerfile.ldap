@@ -1,0 +1,16 @@
+# Thin wrapper around the official Workbench image for the LDAP sign-in E2E stack.
+#
+# The stock image already ships sssd (with its LDAP provider) and a PAM stack that
+# consults it, so authenticating against a directory is only configuration: the
+# entrypoint installs the sssd domain before the stock entrypoint starts sssd under
+# supervisord. See docker/workbench/Dockerfile.oidc for why the entrypoint is
+# overridden and why CMD names the stock entrypoint.
+ARG PWB_VERSION=latest
+FROM ghcr.io/posit-dev/workbench:${PWB_VERSION}
+
+COPY sssd-ldap.conf /usr/local/share/vip/sssd-ldap.conf
+COPY entrypoint-ldap.sh /usr/local/bin/entrypoint-ldap.sh
+RUN chmod +x /usr/local/bin/entrypoint-ldap.sh
+
+ENTRYPOINT ["/usr/local/bin/entrypoint-ldap.sh"]
+CMD ["/usr/local/bin/entrypoint.sh", "/usr/bin/supervisord", "-c", "/etc/supervisor/supervisord.conf"]

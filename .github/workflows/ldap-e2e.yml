@@ -1,0 +1,275 @@
+name: LDAP E2E Tests
+
+# Exercises VIP's login scenarios under provider = "ldap" against real Connect and
+# Workbench containers that both authenticate against one seeded OpenLDAP
+# directory -- no customer directory required (issue #808). Connect talks to the
+# directory directly; Workbench reaches it through PAM and sssd, both of which the
+# stock image already ships.
+#
+# The password-auth smoke workflows sign in with local accounts, and
+# mock-idp-e2e.yml signs in through an OIDC redirect. This is the only workflow
+# where the product itself checks a password against a directory.
+#
+# There is no OAuth2 lane. For sign-in OIDC is OAuth2's flow, and both products
+# configure it the same way, so a second lane would run the Keycloak stack
+# mock-idp-e2e.yml already runs. VIP's own provider = "oauth2" handling is covered
+# by selftests/test_auth_provider_wording.py.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/vip/auth/**'
+      - 'src/vip/cli/**'
+      - 'src/vip_tests/conftest.py'
+      - 'src/vip_tests/connect/conftest.py'
+      - 'src/vip_tests/connect/test_auth.py'
+      - 'src/vip_tests/connect/test_auth.feature'
+      - 'src/vip_tests/workbench/test_auth.py'
+      - 'src/vip_tests/workbench/test_auth.feature'
+      - 'src/vip_tests/workbench/login.py'
+      - 'docker/ldap/**'
+      - 'docker/connect/*ldap*'
+      - 'docker/workbench/*ldap*'
+      - 'compose.ldap.yml'
+      - '.github/workflows/ldap-e2e.yml'
+      - '.github/workflows/recent-production-versions.yml'
+      - '.github/actions/check-smoke-status/**'
+      - '.github/actions/setup-vip/**'
+  pull_request:
+  schedule:
+    - cron: "45 5 * * *" # daily at 5:45am UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ldap-e2e-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      relevant: ${{ steps.filter.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          filters: |
+            relevant:
+              - 'src/vip/auth/**'
+              - 'src/vip/cli/**'
+              - 'src/vip_tests/conftest.py'
+              - 'src/vip_tests/connect/conftest.py'
+              - 'src/vip_tests/connect/test_auth.py'
+              - 'src/vip_tests/connect/test_auth.feature'
+              - 'src/vip_tests/workbench/test_auth.py'
+              - 'src/vip_tests/workbench/test_auth.feature'
+              - 'src/vip_tests/workbench/login.py'
+              - 'docker/ldap/**'
+              - 'docker/connect/*ldap*'
+              - 'docker/workbench/*ldap*'
+              - 'compose.ldap.yml'
+              - '.github/workflows/ldap-e2e.yml'
+              - '.github/workflows/recent-production-versions.yml'
+              - '.github/actions/check-smoke-status/**'
+              - '.github/actions/setup-vip/**'
+
+  # PR/push runs the current Workbench release only; scheduled/manual runs fan out
+  # across the support window (current + 2 back), the same list as
+  # workbench-smoke.yml and mock-idp-e2e.yml. Versions are resolved from
+  # ghcr.io/posit-dev/workbench's own tag list at run time, so there is no tag to
+  # bump by hand (and no mutable `latest`).
+  set-matrix:
+    uses: ./.github/workflows/recent-production-versions.yml
+    with:
+      image: workbench
+      count: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 3 || 1 }}
+
+  # Connect has no matrix here, but compose.ldap.yml defaults PCT_VERSION to
+  # `latest`; one resolved production tag keeps every leg off a mutable Connect.
+  connect-version:
+    uses: ./.github/workflows/recent-production-versions.yml
+    with:
+      image: connect
+      count: 1
+
+  ldap-e2e:
+    needs: [set-matrix, connect-version, changes]
+    if: >-
+      needs.changes.outputs.relevant == 'true'
+      || github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+    name: LDAP E2E (headless-auth) -- Workbench ${{ matrix.workbench-version }}
+    runs-on: ubuntu-latest
+    # Same stack size as the mock-IdP job minus Keycloak and the TLS setup, whose
+    # measured run is ~5.3 min median, up to 6.8 max.
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        workbench-version: ${{ fromJSON(needs.set-matrix.outputs.versions) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Connect and Workbench run on different hostnames, not different ports of
+      # localhost: cookies are shared across ports, so on one host the two
+      # products' sessions would overwrite each other in the browser.
+      - name: Add vip.test hostnames
+        run: |
+          echo "127.0.0.1 connect.vip.test workbench.vip.test" | sudo tee -a /etc/hosts
+
+      # The ghcr.io/posit-dev images the Compose stack builds from are public, so
+      # those pulls are anonymous -- no `docker login` and no `packages: read`.
+      # Building apart from starting makes the base-image pull visible in the timings.
+      - name: Build LDAP stack images
+        env:
+          PWB_VERSION: ${{ matrix.workbench-version }}
+          PCT_VERSION: ${{ needs.connect-version.outputs.latest }}
+        run: docker compose -f compose.ldap.yml build
+
+      - name: Start LDAP stack (OpenLDAP + Connect + Workbench)
+        env:
+          PCT_LICENSE: ${{ secrets.CONNECT_LICENSE }}
+          PWB_LICENSE: ${{ secrets.WORKBENCH_LICENSE }}
+          PWB_VERSION: ${{ matrix.workbench-version }}
+          PCT_VERSION: ${{ needs.connect-version.outputs.latest }}
+        run: docker compose -f compose.ldap.yml up -d --no-build --wait
+
+      - name: Set up VIP
+        uses: ./.github/actions/setup-vip
+
+      # The credentials are not written here: they are passed to the test step as
+      # VIP_TEST_USERNAME / VIP_TEST_PASSWORD, as the smoke workflows do.
+      - name: Configure VIP for the LDAP stack
+        run: |
+          cat > vip.toml << EOF
+          [general]
+          deployment_name = "CI LDAP"
+
+          [connect]
+          enabled = true
+          url = "http://connect.vip.test:3939"
+
+          [workbench]
+          enabled = true
+          url = "http://workbench.vip.test:8787"
+
+          [package_manager]
+          enabled = false
+
+          [auth]
+          provider = "ldap"
+          EOF
+          echo "--- generated vip.toml ---"; cat vip.toml
+
+      # --headless-auth signs in through each product's own login form (provider
+      # "ldap" selects the native form, not an IdP round-trip), so a successful
+      # run proves the directory accepted the seeded user in both products. The
+      # wrong-password scenarios then prove the directory also rejects a bad one.
+      - name: Run LDAP sign-in E2E (Connect + Workbench)
+        env:
+          VIP_TEST_USERNAME: vip_test
+          VIP_TEST_PASSWORD: vip_test_password
+        run: |
+          mkdir -p ldap-out
+          uv run vip verify \
+            --config vip.toml \
+            --headless-auth \
+            --categories "connect or workbench" \
+            --filter "test_connect_login_ui or test_connect_login_wrong_password or test_workbench_login or test_workbench_rejects_wrong_password or test_workbench_signout" \
+            --report ldap-out/results.json \
+            -- --junitxml=ldap-out/ldap-results.xml --vip-verbose
+
+      # A sign-in failure can surface as a skip, and a run made of skips is green,
+      # so assert every named scenario ran and passed.
+      - name: Check the sign-in scenarios ran
+        run: |
+          python3 - ldap-out/ldap-results.xml \
+            test_connect_login_ui test_connect_login_wrong_password \
+            test_workbench_login test_workbench_rejects_wrong_password \
+            test_workbench_signout <<'PY'
+          import sys, xml.etree.ElementTree as ET
+
+          xml_path, *required = sys.argv[1:]
+          cases = {tc.get("name", ""): tc for tc in ET.parse(xml_path).iter("testcase")}
+          problems = []
+          for want in required:
+              matched = [n for n in cases if want in n]
+              if not matched:
+                  problems.append(f"{want}: never collected")
+              for name in matched:
+                  tc = cases[name]
+                  if tc.find("skipped") is not None:
+                      problems.append(f"{name}: skipped")
+                  elif tc.find("failure") is not None or tc.find("error") is not None:
+                      problems.append(f"{name}: failed")
+          if problems:
+              print("::error::The LDAP run did not pass its scenario(s) -- " + "; ".join(problems))
+              sys.exit(1)
+          PY
+
+      # After the test step so a failure during the login flow, not just during
+      # container startup, still surfaces the directory and product logs.
+      - name: Surface stack logs on failure
+        if: failure()
+        run: docker compose -f compose.ldap.yml logs
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ldap-e2e-results-headless-${{ matrix.workbench-version }}
+          path: ldap-out/
+          if-no-files-found: ignore
+
+      - name: Stop LDAP stack
+        if: always()
+        run: docker compose -f compose.ldap.yml down -v
+
+  status:
+    name: LDAP E2E Status
+    if: always()
+    needs: [changes, set-matrix, connect-version, ldap-e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The E2E job needs both resolvers: the Workbench matrix and the pinned
+      # Connect tag. A failed resolver skips (not fails) it, so both are checked.
+      - name: Check result
+        uses: ./.github/actions/check-smoke-status
+        with:
+          product: LDAP E2E
+          changes-result: ${{ needs.changes.result }}
+          set-matrix-result: ${{ needs.set-matrix.result }}
+          resolvers: |
+            Connect version resolver|${{ needs.connect-version.result }}
+          relevant: ${{ needs.changes.outputs.relevant }}
+          suites: |
+            LDAP E2E tests|${{ needs.ldap-e2e.result }}
+
+      # Nightly failures have no PR author to notice them; file (or update) a
+      # tracking issue instead of failing silently.
+      - name: Notify on scheduled failure
+        if: failure() && github.event_name == 'schedule'
+        uses: ./.github/actions/notify-on-scheduled-failure
+        with:
+          workflow-name: LDAP E2E Tests
+          github-token: ${{ secrets.GITHUB_TOKEN }}
