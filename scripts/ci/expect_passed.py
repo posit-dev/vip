@@ -42,8 +42,11 @@ def problems(found: list[tuple[str, str]], expected: list[str]) -> list[str]:
     """Every expected check that matched nothing or did not pass."""
     errors = []
     for name in expected:
-        pattern = re.compile(rf"::{re.escape(name)}(\[|@|$)")
-        matches = [(case, outcome) for case, outcome in found if pattern.search(case)]
+        pattern = re.compile(rf"{re.escape(name)}(\[.*\])?(@.*)?")
+        # The test name is what follows the first "::"; a "::" inside a parameter id is not one.
+        matches = [
+            (case, outcome) for case, outcome in found if pattern.fullmatch(case.split("::", 1)[-1])
+        ]
         if not matches:
             errors.append(f"{name}: no test case matched, so nothing was checked")
         elif len(matches) > 1:

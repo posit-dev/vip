@@ -15,6 +15,11 @@ from vip_tests.workbench.pages.rstudio_git_pane import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _no_git_token(monkeypatch):
+    monkeypatch.delenv("VIP_GIT_TOKEN", raising=False)
+
+
 class TestSelectors:
     def test_pane_ids_are_the_client_element_ids(self):
         assert RStudioGitPane.GIT_TAB == "#rstudio_workbench_tab_git"
@@ -142,7 +147,16 @@ class TestDiagnosticsRedaction:
         for path in tmp_path.iterdir():
             assert "sekret123" not in path.read_text(encoding="utf-8")
 
-    def test_screenshots_mask_the_console_and_terminal(self, tmp_path: Path):
+    def test_no_screenshot_is_taken_when_a_token_is_set(self, tmp_path: Path, monkeypatch):
+        monkeypatch.setenv("VIP_GIT_TOKEN", "sekret123")
+        page, window = self._page()
+        with pytest.raises(AssertionError), capture_on_failure(page, "step", tmp_path):
+            raise RuntimeError("boom")
+        window.screenshot.assert_not_called()
+        assert any(p.suffix == ".html" for p in tmp_path.iterdir())
+
+    def test_screenshots_mask_the_console_and_terminal(self, tmp_path: Path, monkeypatch):
+        monkeypatch.delenv("VIP_GIT_TOKEN", raising=False)
         page, window = self._page()
         with pytest.raises(AssertionError), capture_on_failure(page, "step", tmp_path):
             raise RuntimeError("boom")

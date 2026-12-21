@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import subprocess
 import sys
 
@@ -11,12 +12,17 @@ from vip_tests.workbench import git_plan
 
 
 def _line(*entries: str) -> str:
-    return "@@VIP:" + ";;".join(entries) + ";;@@END"
+    """A result line whose tails are given as plain text and encoded the way the plan does."""
+    encoded = []
+    for entry in entries:
+        name, code, tail = entry.split(":", 2)
+        encoded.append(f"{name}:{code}:{base64.b64encode(tail.encode()).decode()}")
+    return "@@VIP:" + ";;".join(encoded) + ";;@@END"
 
 
-def test_parse_reads_the_one_result_line_and_normalizes_non_breaking_spaces():
+def test_parse_reads_the_one_result_line_amid_other_output():
     out = "noise\n" + _line("config:0:", "push:1:remote:\xa0denied|more")
-    assert git_plan.parse_stages(out) == {"config": (0, ""), "push": (1, "remote: denied|more")}
+    assert git_plan.parse_stages(out) == {"config": (0, ""), "push": (1, "remote:\xa0denied|more")}
 
 
 def test_parse_survives_a_console_wrapping_the_line_and_dropped_noise_around_it():
@@ -142,3 +148,36 @@ class TestPlanInARealShell:
         failed = self._run(bad)
         assert git_plan.first_failure(failed, with_clone=True).startswith("stage 'clone'")
         assert set(failed) == {"clone"}
+
+
+def test_git_output_that_looks_like_the_markers_round_trips():
+    nasty = "a;;b\n@@VIP:push:0:x\n@@END\ntail"
+    out = _line(f"config:0:{nasty}", "push:1:fatal: no")
+    parsed = git_plan.parse_stages(out)
+    assert parsed["config"][1] == "a;;b | @@VIP:push:0:x | @@END | tail"
+    assert parsed["push"] == (1, "fatal: no")
+
+
+def test_the_token_is_exported_once_and_never_put_in_a_git_command_line():
+    plan = git_plan.build_push_plan(
+        "/tmp/w/r", "vip-1", "https://h/vip/r.git", 7, token="tok-123", clone_command="true"
+    )
+    assert plan.count("tok-123") == 1
+    assert plan.startswith("export VIP_GIT_TOKEN=tok-123;")
+    assert "x-token-auth:" not in plan.split("; ", 1)[1].replace("username=x-token-auth", "")
+    assert "--exit-code" in plan
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs the plan in a POSIX shell")
+def test_ls_remote_fails_when_the_branch_is_absent_from_the_remote(tmp_path):
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    out = subprocess.run(
+        ["bash", "-c", "git ls-remote --exit-code " + str(remote) + " refs/heads/nope"],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert out.returncode == 2

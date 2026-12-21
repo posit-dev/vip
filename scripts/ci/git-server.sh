@@ -29,16 +29,43 @@ GIT_PORT=3000
 GIT_USER="vip"
 GIT_REPO="vip-git-test"
 
+# What this invocation of `up` has created, so a failure undoes exactly that and nothing a
+# previous run or another user made.
+SCRATCH_DIR=""
+WORKBENCH=""
+MADE_NETWORK=0
+MADE_CONTAINER=0
+MADE_TRUST=0
+MADE_ATTACH=0
+
+up_exit() {
+  local rc=$?
+  trap - EXIT
+  if [ -n "${SCRATCH_DIR}" ]; then rm -rf -- "${SCRATCH_DIR}"; fi
+  if [ "${rc}" -ne 0 ]; then
+    if [ "${MADE_TRUST}" = 1 ]; then
+      docker exec "${WORKBENCH}" rm -f "/usr/local/share/ca-certificates/${NAME}.crt" > /dev/null 2>&1 || true
+      docker exec "${WORKBENCH}" update-ca-certificates --fresh > /dev/null 2>&1 || true
+    fi
+    if [ "${MADE_ATTACH}" = 1 ]; then
+      docker network disconnect -f "${NAME}" "${WORKBENCH}" > /dev/null 2>&1 || true
+    fi
+    if [ "${MADE_CONTAINER}" = 1 ]; then docker rm -f "${NAME}" > /dev/null 2>&1 || true; fi
+    if [ "${MADE_NETWORK}" = 1 ]; then docker network rm "${NAME}" > /dev/null 2>&1 || true; fi
+  fi
+  exit "${rc}"
+}
+
 up() {
   local workbench="${1:?usage: git-server.sh up <workbench-container>}"
-  local password token scratch cleanup
+  local password token scratch
 
+  WORKBENCH="${workbench}"
+  trap up_exit EXIT
   # A fresh mode-0700 directory, so no other host user can reach the private key
   # while it exists; it is deleted as soon as the files are inside the container.
   scratch=$(mktemp -d)
-  # %q quotes the path for the shell that runs the trap, whatever TMPDIR contains.
-  printf -v cleanup 'rm -rf -- %q' "${scratch}"
-  trap "${cleanup}" EXIT
+  SCRATCH_DIR="${scratch}"
   # The certs directory is world-readable so Gitea's user can read the copy inside the
   # container; the mode-0700 parent is what keeps it private on the host.
   mkdir -m 755 "${scratch}/certs"
@@ -49,6 +76,7 @@ up() {
   chmod 644 "${scratch}/certs/key.pem" "${scratch}/certs/cert.pem"
 
   docker network create "${NAME}" > /dev/null
+  MADE_NETWORK=1
   docker create --name "${NAME}" --network "${NAME}" --network-alias "${GIT_HOST}" \
     --tmpfs /data:uid=1000,gid=1000 \
     -e GITEA__security__INSTALL_LOCK=true \
@@ -61,6 +89,7 @@ up() {
     -e GITEA__server__KEY_FILE=/certs/key.pem \
     -e GITEA__service__DISABLE_REGISTRATION=true \
     "${IMAGE}" > /dev/null
+  MADE_CONTAINER=1
   # Copied in rather than bind-mounted, so it works with a remote or VM-backed Docker daemon.
   docker cp "${scratch}/certs" "${NAME}:/certs"
   docker start "${NAME}" > /dev/null
@@ -94,6 +123,8 @@ up() {
 
   # Reach the server by name from the Workbench container and trust its certificate.
   docker network connect "${NAME}" "${workbench}"
+  MADE_ATTACH=1
+  MADE_TRUST=1
   docker cp "${scratch}/certs/cert.pem" "${workbench}:/usr/local/share/ca-certificates/${NAME}.crt"
   docker exec "${workbench}" update-ca-certificates > /dev/null
 

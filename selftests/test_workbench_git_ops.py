@@ -146,9 +146,11 @@ class TestGitPaneScenarioCleanup:
     def test_tracked_branch_registers_the_branch_before_pushing(self, monkeypatch):
         state: dict = {"pending": []}
         seen: list = []
+        commands: list[str] = []
 
         def fake_terminal_run(page, cmd, timeout=30_000, *, readback_lang="r"):
             seen.append(list(state["pending"]))
+            commands.append(cmd)
             raise git_ops.ExecError("push failed")
 
         monkeypatch.setattr(git_ops, "terminal_run", fake_terminal_run)
@@ -159,6 +161,10 @@ class TestGitPaneScenarioCleanup:
         assert len(seen[0]) == 1
         assert seen[0][0][1] == ctx["branch"]
         assert state["pending"] == seen[0]
+        assert (
+            "git remote set-url origin https://x-token-auth:tok@git.example.com/vip/repo.git"
+            in (commands[0])
+        )
 
     def test_delete_step_deletes_in_session_and_clears_pending_on_success(self, monkeypatch):
         calls: list[str] = []

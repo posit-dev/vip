@@ -38,14 +38,16 @@ _MASKED_SELECTORS = (
     ".positron-console",
     ".console-instance",
     ".quick-input-widget",
+    ".editor-instance",
 )
 
 _TOKEN_URL = re.compile(r"(x-token-auth:)[^@\s'\"]+(@)")
+_TOKEN_ENV = re.compile(r"(VIP_GIT_TOKEN=)('[^']*'|\S+)")
 
 
 def redact(text: str) -> str:
-    """Replace the token in any ``x-token-auth:<token>@`` URL in *text*."""
-    return _TOKEN_URL.sub(r"\1***\2", text)
+    """Hide the token in an ``x-token-auth:<token>@`` URL or a ``VIP_GIT_TOKEN=`` assignment."""
+    return _TOKEN_ENV.sub(r"\1***", _TOKEN_URL.sub(r"\1***\2", text))
 
 
 def diagnostics_root() -> Path:
@@ -72,6 +74,21 @@ def save_terminal_diagnostics(page, label: str, command: str, error: str = "") -
             report[key] = [redact(t)[-4000:] for t in texts][-6:]
         except Exception as exc:  # noqa: BLE001 - one missing probe must not stop the others
             report[key] = f"{type(exc).__name__}: {exc}"
+    if os.environ.get("VIP_GIT_TOKEN"):
+        # An image cannot be scrubbed, and any editor, terminal or console region can show a
+        # credential, so an authenticated run saves the redacted text report only.
+        report["screenshot"] = "skipped: the run is authenticated"
+    else:
+        _save_screenshot(page, directory, report)
+    try:
+        (directory / "snapshot.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    except Exception:  # noqa: BLE001 - nothing more can be done if the disk write fails
+        return None
+    return directory
+
+
+def _save_screenshot(page, directory: Path, report: dict) -> None:
+    """Save a masked full-page screenshot, noting a failure in *report*."""
     try:
         page.screenshot(
             path=str(directory / "page.png"),
@@ -80,8 +97,3 @@ def save_terminal_diagnostics(page, label: str, command: str, error: str = "") -
         )
     except Exception as exc:  # noqa: BLE001 - the text report is still worth writing
         report["screenshot_error"] = f"{type(exc).__name__}: {exc}"
-    try:
-        (directory / "snapshot.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    except Exception:  # noqa: BLE001 - nothing more can be done if the disk write fails
-        return None
-    return directory

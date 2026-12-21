@@ -409,17 +409,24 @@ def _do_clone(
     """
     if workdir is None:
         workdir = f"/tmp/vip_git_{current_worker_id()}"
-    auth_url = _inject_token_into_url(git_cfg.clone_url, git_cfg.token)
+    push_scenario = bool(git_session_ctx.get("push_scenario"))
+    # A push scenario hands the token to Git through the environment (see git_plan), so its
+    # clone URL carries no credentials.
+    clone_url = (
+        git_cfg.clone_url
+        if push_scenario
+        else _inject_token_into_url(git_cfg.clone_url, git_cfg.token)
+    )
     repo_dir = _repo_dir_from_url(git_cfg.clone_url)
     clone_dir = f"{workdir}/{repo_dir}"
     q_workdir = shlex.quote(workdir)
     clone_command = (
         f"mkdir -p {q_workdir} && test ! -L {q_workdir} && test -O {q_workdir} && "
         f"chmod 700 {q_workdir} && rm -rf {shlex.quote(clone_dir)} && cd {q_workdir} && "
-        f"GIT_TERMINAL_PROMPT=0 git clone {shlex.quote(auth_url)}"
+        f"GIT_TERMINAL_PROMPT=0 git clone {shlex.quote(clone_url)}"
     )
     git_session_ctx["clone_dir"] = clone_dir
-    if git_session_ctx.get("push_scenario"):
+    if push_scenario:
         # A push scenario clones as the first stage of its single terminal command.
         git_session_ctx["clone_command"] = clone_command
         return clone_dir
@@ -487,7 +494,12 @@ def _do_push(
     auth_url = _inject_token_into_url(git_cfg.clone_url, git_cfg.token)
     clone_command = git_session_ctx.get("clone_command")
     plan = build_push_plan(
-        clone_dir, branch, auth_url, git_session_ctx["stamp"], clone_command=clone_command
+        clone_dir,
+        branch,
+        git_cfg.clone_url,
+        git_session_ctx["stamp"],
+        token=git_cfg.token,
+        clone_command=clone_command,
     )
 
     # Registered first: if the push lands but a later stage or the readback fails, the
@@ -563,10 +575,12 @@ def tracked_branch_rstudio(page: Page, git_session_ctx: dict, git_cfg, _wb_git_c
     # Registered before the push so a later failure still leaves the branch to the safety net.
     auth_url = _inject_token_into_url(git_cfg.clone_url, git_cfg.token)
     _wb_git_cleanup_state["pending"].append((auth_url, branch))
+    # The clone of a push scenario carries no credentials, and the Git pane's own push runs in
+    # the session with no token in its environment, so origin gets the token URL.
     terminal_run(
         page,
-        f"{clone_prefix}cd {q_clone_dir} && git config user.email vip@posit.co && "
-        f"git config user.name VIP && "
+        f"{clone_prefix}cd {q_clone_dir} && git remote set-url origin {shlex.quote(auth_url)} && "
+        f"git config user.email vip@posit.co && git config user.name VIP && "
         f"git checkout -b {q_branch} && GIT_TERMINAL_PROMPT=0 git push -u origin {q_branch}",
         timeout=_TIMEOUT_GIT_NETWORK,
         readback_lang="r",

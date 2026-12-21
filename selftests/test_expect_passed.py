@@ -22,6 +22,7 @@ _REPORT = """<testsuites><testsuite>
 <testcase classname="g" name="test_dup[chromium]"/>
 <testcase classname="h" name="test_dup[chromium]"/>
 <testcase classname="g" name="test_bare"/>
+<testcase classname="g" name="test_other[a::test_never_collected]@x"/>
 <testcase classname="g" name="test_twice[chromium]"><failure message="boom"/></testcase>
 <testcase classname="g" name="test_twice[chromium]"/>
 </testsuite></testsuites>"""
@@ -84,3 +85,9 @@ def test_two_entries_with_the_same_class_and_name_are_both_counted(tmp_path, cap
     code, out = _run(tmp_path, capsys, "test_twice")
     assert code == 1
     assert "matched 2 test cases" in out
+
+
+def test_a_name_inside_a_parameter_id_does_not_satisfy_the_gate(tmp_path, capsys):
+    code, out = _run(tmp_path, capsys, "test_never_collected")
+    assert code == 1
+    assert "no test case matched" in out

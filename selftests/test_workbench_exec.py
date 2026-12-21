@@ -16,6 +16,9 @@ No live Workbench deployment or Playwright browser is required.
 from __future__ import annotations
 
 import re
+import stat
+import subprocess
+import sys
 from unittest.mock import MagicMock
 
 import pytest
@@ -932,8 +935,9 @@ class TestTerminalRun:
         exec_mod.terminal_run(page, "command -v python3 || command -v python", timeout=1_000)
 
         typed_cmd = self._typed_cmd(page)
-        assert typed_cmd.startswith("( command -v python3 || command -v python ) > ")
-        assert " > /tmp/vip_term_deadbeef.txt 2>&1;" in typed_cmd
+        assert "( command -v python3 || command -v python ) > /tmp/vip_term_deadbeef.txt 2>&1;" in (
+            typed_cmd
+        )
 
     def test_raises_exec_error_immediately_on_nonzero_exit(self, monkeypatch):
         """Fast failure must surface as an immediate ExecError with the real
@@ -1856,7 +1860,7 @@ class TestVscodeDeliveryRetry:
         exec_mod.terminal_run(page, "echo hi", timeout=1_000)
         assert len(delivered) == 2
         pressed = [c.args[0] for c in page.locator.return_value.last.press.call_args_list]
-        assert "Control+C" in pressed
+        assert "Control+U" in pressed
 
     def test_two_misses_raise_not_delivered(self, monkeypatch):
         delivered = self._setup(monkeypatch, ["miss", "miss"])
@@ -1896,7 +1900,7 @@ class TestPositronDeliveryRetry:
         exec_mod.terminal_run(page, "echo hi", timeout=1_000)
         assert len(delivered) == 2
         pressed = [c.args[0] for c in page.locator.return_value.last.press.call_args_list]
-        assert "Control+C" in pressed
+        assert "Control+U" in pressed
 
     def test_two_misses_raise_not_delivered_instead_of_timing_out(self, monkeypatch):
         monkeypatch.setattr(exec_mod, "_POSITRON_DELIVERY_WINDOW_S", 0.0)
@@ -1931,3 +1935,46 @@ class TestFirstCommandSkipsTheRefocus:
         other = MagicMock()
         exec_mod.terminal_run(other, "echo one", timeout=1_000)
         assert refocused == [1]
+
+
+class TestCaptureWrapper:
+    @pytest.mark.skipif(sys.platform == "win32", reason="runs the wrapper in a POSIX shell")
+    def test_running_the_line_twice_runs_the_command_once_and_the_files_are_owner_only(
+        self, tmp_path
+    ):
+        tmp, done = tmp_path / "cap.txt", tmp_path / "done.txt"
+        counter = tmp_path / "count"
+        line = exec_mod._capture_wrapper(f"echo x >> {counter}", str(tmp), "VIP_DONE_m", str(done))
+        for _ in range(2):
+            subprocess.run(["bash", "-c", line], check=True)
+        assert counter.read_text(encoding="utf-8") == "x\n"
+        assert "VIP_DONE_m:0" in tmp.read_text(encoding="utf-8")
+        assert stat.S_IMODE(tmp.stat().st_mode) == 0o600
+        assert stat.S_IMODE(done.stat().st_mode) == 0o600
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="runs the wrapper in a POSIX shell")
+    def test_the_command_keeps_the_callers_umask(self, tmp_path):
+        out = tmp_path / "made.txt"
+        line = exec_mod._capture_wrapper(f"touch {out}", str(tmp_path / "c.txt"), "VIP_DONE_m")
+        subprocess.run(["bash", "-c", f"umask 022; {line}"], check=True)
+        assert stat.S_IMODE(out.stat().st_mode) == 0o644
+
+
+def test_the_completion_budget_starts_after_the_delivery_check(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(exec_mod.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(exec_mod.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    monkeypatch.setattr(exec_mod, "_detect_ide", lambda p: "vscode")
+    monkeypatch.setattr(exec_mod, "_ensure_terminal_open", lambda p, timeout=30_000: False)
+    monkeypatch.setattr(exec_mod, "_focus_terminal", lambda p, timeout=30_000, **kw: None)
+    monkeypatch.setattr(exec_mod, "_deliver_terminal_line", lambda p, ti, line: None)
+    monkeypatch.setattr(exec_mod.uuid, "uuid4", _FixedUUID)
+    monkeypatch.setattr(exec_mod, "_open_file_in_vscode_editor", lambda *a, **k: None)
+    monkeypatch.setattr(exec_mod, "_close_active_editor", lambda *a, **k: None)
+    monkeypatch.setattr(exec_mod, "_read_vscode_editor_text", lambda *a, **k: "VIP_DONE_deadbeef:0")
+
+    def slow_confirm(page, tmpfile, window_s=0):
+        clock[0] += 100.0
+
+    monkeypatch.setattr(exec_mod, "_confirm_vscode_delivery", slow_confirm)
+    exec_mod.terminal_run(MagicMock(), "echo hi", timeout=1_000)
