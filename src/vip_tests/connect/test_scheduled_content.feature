@@ -6,7 +6,7 @@ Feature: Connect scheduled content
 
   Scenario: A scheduled report is rendered again on its own
     Given Connect is accessible at the configured URL
-    When I create a VIP test content item named "vip-scheduled-test"
+    When I create a VIP test content item for a scheduled report
     And I deploy a minimal Quarto report and wait for it to render
     And I give the report a one-minute schedule
     Then a new rendering of the report appears within three minutes

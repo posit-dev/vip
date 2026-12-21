@@ -19,7 +19,7 @@ from vip import attest
 from vip.output import info
 from vip.timeouts import scaled
 from vip_tests.connect.bundles import build_quarto_bundle_files
-from vip_tests.connect.conftest import _make_tar_gz
+from vip_tests.connect.conftest import _make_tar_gz, unique_content_name
 
 logger = logging.getLogger(__name__)
 
@@ -58,13 +58,10 @@ def _unproven_if_forbidden(exc: httpx.HTTPStatusError, action: str) -> None:
         )
 
 
-@when(
-    'I create a VIP test content item named "vip-scheduled-test"',
-    target_fixture="schedule_state",
-)
+@when("I create a VIP test content item for a scheduled report", target_fixture="schedule_state")
 def create_content(connect_client, schedule_state, _connect_created_guids):
     try:
-        content = connect_client.create_content("vip-scheduled-test")
+        content = connect_client.create_content(unique_content_name("vip-scheduled-test"))
     except httpx.HTTPStatusError as exc:
         _unproven_if_forbidden(exc, "publish content")
         raise
