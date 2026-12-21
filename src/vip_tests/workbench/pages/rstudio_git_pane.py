@@ -111,8 +111,11 @@ class ReviewChangesWindow:
     # Locators: every role and name this window is driven by.
 
     @property
-    def changed_files(self):
-        return self.window.get_by_role("row")
+    def changes_tab(self):
+        return self.window.get_by_role("button", name="Changes", exact=True)
+
+    def changed_file(self, filename: str):
+        return self.window.get_by_role("row").filter(has_text=filename)
 
     @property
     def stage_button(self):
@@ -128,11 +131,11 @@ class ReviewChangesWindow:
 
     @property
     def push_button(self):
-        return self.window.get_by_role("button", name="Push", exact=True)
+        return self.window.locator("#rstudio_tb_vcspush")
 
     @property
     def progress_dialog(self):
-        return self.window.get_by_role("dialog")
+        return self.window.get_by_role("dialog").last
 
     @property
     def close_button(self):
@@ -140,11 +143,16 @@ class ReviewChangesWindow:
 
     # Actions
 
-    def stage_all(self, timeout: int) -> None:
-        """Select every changed file and stage the selection."""
-        expect(self.changed_files.first).to_be_visible(timeout=timeout)
-        self.changed_files.first.click(timeout=timeout)
-        self.window.keyboard.press("ControlOrMeta+A")
+    def show_changes(self, timeout: int) -> None:
+        """Switch from the History view, which the window can open on, to Changes."""
+        self.changes_tab.click(timeout=timeout)
+        expect(self.changes_tab).to_have_attribute("aria-pressed", "true", timeout=timeout)
+
+    def stage(self, filename: str, timeout: int) -> None:
+        """Select *filename* in the list of changed files and stage it."""
+        row = self.changed_file(filename)
+        expect(row.first).to_be_visible(timeout=timeout)
+        row.first.click(timeout=timeout)
         self.stage_button.click(timeout=timeout)
 
     def commit(self, message: str, timeout: int) -> str:

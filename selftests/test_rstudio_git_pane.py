@@ -60,8 +60,31 @@ class TestReviewChangesWindow:
         _ = (review.stage_button, review.commit_button, review.push_button, review.commit_message)
         window.get_by_role.assert_any_call("button", name="Stage", exact=True)
         window.get_by_role.assert_any_call("button", name="Commit", exact=True)
-        window.get_by_role.assert_any_call("button", name="Push", exact=True)
+        window.locator.assert_any_call("#rstudio_tb_vcspush")
         window.get_by_label.assert_called_with("Commit message")
+
+    def test_show_changes_waits_for_the_pressed_toggle(self, monkeypatch):
+        expected: list[tuple] = []
+        monkeypatch.setattr(
+            "vip_tests.workbench.pages.rstudio_git_pane.expect",
+            lambda locator: MagicMock(to_have_attribute=lambda *args, **_: expected.append(args)),
+        )
+        window = MagicMock()
+        ReviewChangesWindow(window).show_changes(1000)
+        window.get_by_role.assert_called_with("button", name="Changes", exact=True)
+        window.get_by_role.return_value.click.assert_called_once()
+        assert expected == [("aria-pressed", "true")]
+
+    def test_stage_clicks_the_file_row_then_stage(self, monkeypatch):
+        monkeypatch.setattr(
+            "vip_tests.workbench.pages.rstudio_git_pane.expect", lambda _locator: MagicMock()
+        )
+        window = MagicMock()
+        ReviewChangesWindow(window).stage("vip_pane_1.txt", 1000)
+        row = window.get_by_role.return_value.filter
+        row.assert_called_with(has_text="vip_pane_1.txt")
+        row.return_value.first.click.assert_called_once()
+        window.get_by_role.assert_any_call("button", name="Stage", exact=True)
 
     @pytest.mark.parametrize(
         "text", ["fatal: unable to access", "! [rejected] main", "error: failed"]
@@ -71,7 +94,7 @@ class TestReviewChangesWindow:
         monkeypatch.setattr(
             "vip_tests.workbench.pages.rstudio_git_pane.expect", lambda _locator: MagicMock()
         )
-        review.window.get_by_role.return_value.inner_text.return_value = text
+        review.window.get_by_role.return_value.last.inner_text.return_value = text
         with pytest.raises(AssertionError, match="Git command reported"):
             review._finish_progress(1000)
 
@@ -80,7 +103,7 @@ class TestReviewChangesWindow:
         monkeypatch.setattr(
             "vip_tests.workbench.pages.rstudio_git_pane.expect", lambda _locator: MagicMock()
         )
-        dialog = review.window.get_by_role.return_value
+        dialog = review.window.get_by_role.return_value.last
         dialog.inner_text.return_value = "[main abc] vip commit"
         assert review._finish_progress(1000) == "[main abc] vip commit"
         dialog.get_by_role.return_value.click.assert_called_once()

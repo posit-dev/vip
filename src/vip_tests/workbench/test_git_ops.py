@@ -574,7 +574,9 @@ def commit_from_git_pane(page: Page, git_session_ctx: dict):
         window = ReviewChangesWindow.open(page, TIMEOUT_DIALOG)
         git_session_ctx["review_window"] = window
         save_snapshot(page, "review-opened")
-        window.stage_all(TIMEOUT_DIALOG)
+        window.show_changes(TIMEOUT_DIALOG)
+        save_snapshot(page, "review-changes")
+        window.stage(git_session_ctx["pane_file"], TIMEOUT_DIALOG)
         save_snapshot(page, "review-staged")
         window.commit(message, _TIMEOUT_GIT_NETWORK)
         save_snapshot(page, "review-committed")
