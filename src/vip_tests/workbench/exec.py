@@ -1684,6 +1684,76 @@ def terminal_run(
     )
 
 
+def _r_launch_expr(shell_cmd: str) -> str:
+    """The R expression that starts *shell_cmd* in bash in the background, as the session user.
+
+    The command goes in an R raw string so no quote or backslash in it needs escaping, and
+    ``shQuote`` hands it to ``bash -c`` as one argument. ``wait = FALSE`` returns the console at
+    once, so the readback polls the capture file while the command runs.
+    """
+    delimiter = "-----"
+    while f'){delimiter}"' in shell_cmd:
+        delimiter += "-"
+    raw = f'r"{delimiter}({shell_cmd}){delimiter}"'
+    return (
+        f'invisible(system2("bash", c("-c", shQuote({raw})), '
+        "wait = FALSE, stdout = FALSE, stderr = FALSE))"
+    )
+
+
+def positron_shell_run(
+    page: Page,
+    cmd: str,
+    timeout: int = 30_000,
+    *,
+    readback_lang: str = "r",
+) -> str:
+    """Run a shell command from Positron's R console and return its captured output.
+
+    Same contract as ``terminal_run`` (the command's output and a done marker with its exit
+    status go to a capture file, which is read back until the marker appears), but the command is
+    started with ``system2("bash", ...)`` through the R console instead of typed into the
+    integrated terminal, which intermittently drops typed lines. It runs as the session user.
+
+    Raises:
+        ExecError: *cmd* exited non-zero, or the done marker did not appear within *timeout*.
+
+    """
+    done_marker = f"VIP_DONE_{uuid.uuid4().hex}"
+    tmpfile = f"/tmp/vip_term_{uuid.uuid4().hex}.txt"
+    shell_cmd = f'( {cmd} ) > {tmpfile} 2>&1; rc=$?; echo "{done_marker}:$rc" >> {tmpfile}'
+    positron_eval_r(page, _r_launch_expr(shell_cmd), timeout=timeout)
+
+    deadline = time.monotonic() + timeout / 1000.0
+    last_content: str | None = None
+    last_readback_error: str | None = None
+    readback_successes = 0
+    while time.monotonic() < deadline:
+        remaining_ms = max(1, int((deadline - time.monotonic()) * 1000))
+        attempt_ms = min(remaining_ms, _POSITRON_READBACK_ATTEMPT_MS)
+        try:
+            content = read_file(page, tmpfile, timeout=attempt_ms, lang="r")
+        except ExecError as exc:
+            last_readback_error = f"ExecError: {exc}"
+            time.sleep(1.0)
+            continue
+        readback_successes += 1
+        last_content = content
+        parsed = _parse_done_marker(content, done_marker)
+        if parsed is not None:
+            output, exit_code = parsed
+            if exit_code != 0:
+                raise ExecError(
+                    f"positron_shell_run: command {cmd!r} exited with status {exit_code}: {output}"
+                )
+            return output
+        time.sleep(1.0)
+    raise ExecError(
+        f"positron_shell_run timed out after {timeout}ms waiting for done marker in {tmpfile!r}. "
+        + _timeout_diagnostics(last_content, last_readback_error, readback_successes)
+    )
+
+
 # ---------------------------------------------------------------------------
 # Filesystem readback
 # ---------------------------------------------------------------------------
