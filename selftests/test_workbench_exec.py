@@ -861,7 +861,7 @@ class TestTerminalRun:
     def _patch_common(self, monkeypatch, ide="rstudio"):
         monkeypatch.setattr(exec_mod, "_detect_ide", lambda p: ide)
         monkeypatch.setattr(exec_mod, "_ensure_terminal_open", lambda p, timeout=30_000: None)
-        monkeypatch.setattr(exec_mod, "_focus_terminal", lambda p, timeout=30_000: None)
+        monkeypatch.setattr(exec_mod, "_focus_terminal", lambda p, timeout=30_000, **kw: None)
         monkeypatch.setattr(exec_mod, "_confirm_vscode_delivery", lambda p, f, window_s=0: None)
         monkeypatch.setattr(exec_mod.uuid, "uuid4", _FixedUUID)
 

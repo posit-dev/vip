@@ -32,7 +32,8 @@ class _FakePage:
     def locator(self, selector):
         return _FakeLocator(self._texts.get(selector, []))
 
-    def screenshot(self, path, full_page):
+    def screenshot(self, path, full_page, mask=()):
+        self.masked = len(mask)
         if self._screenshot_error:
             raise self._screenshot_error
         Path(path).write_bytes(b"png")
