@@ -106,7 +106,9 @@ class ReviewChangesWindow:
             page.locator(RStudioGitPane.COMMIT_BUTTON).click(timeout=timeout)
         window = opened.value
         window.wait_for_load_state("domcontentloaded", timeout=timeout)
-        return cls(window)
+        review = cls(window)
+        expect(review.changes_tab).to_be_visible(timeout=timeout)
+        return review
 
     # Locators: every role and name this window is driven by.
 
@@ -144,8 +146,15 @@ class ReviewChangesWindow:
     # Actions
 
     def show_changes(self, timeout: int) -> None:
-        """Switch from the History view, which the window can open on, to Changes."""
-        self.changes_tab.click(timeout=timeout)
+        """Make sure the Changes view is showing, and wait for it.
+
+        Commit opens the window on Changes. The Changes/History control flips the
+        view whichever half is clicked, so clicking "Changes" while it is already
+        pressed switches to History; click only when it is not pressed.
+        """
+        expect(self.changes_tab).to_be_visible(timeout=timeout)
+        if self.changes_tab.get_attribute("aria-pressed", timeout=timeout) != "true":
+            self.changes_tab.click(timeout=timeout)
         expect(self.changes_tab).to_have_attribute("aria-pressed", "true", timeout=timeout)
 
     def stage(self, filename: str, timeout: int) -> None:

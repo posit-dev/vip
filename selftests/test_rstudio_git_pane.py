@@ -63,17 +63,30 @@ class TestReviewChangesWindow:
         window.locator.assert_any_call("#rstudio_tb_vcspush")
         window.get_by_label.assert_called_with("Commit message")
 
-    def test_show_changes_waits_for_the_pressed_toggle(self, monkeypatch):
+    def test_show_changes_clicks_the_toggle_when_history_is_showing(self, monkeypatch):
         expected: list[tuple] = []
         monkeypatch.setattr(
             "vip_tests.workbench.pages.rstudio_git_pane.expect",
-            lambda locator: MagicMock(to_have_attribute=lambda *args, **_: expected.append(args)),
+            lambda locator: MagicMock(
+                to_be_visible=lambda **_: None,
+                to_have_attribute=lambda *args, **_: expected.append(args),
+            ),
         )
         window = MagicMock()
+        window.get_by_role.return_value.get_attribute.return_value = "false"
         ReviewChangesWindow(window).show_changes(1000)
         window.get_by_role.assert_called_with("button", name="Changes", exact=True)
         window.get_by_role.return_value.click.assert_called_once()
         assert expected == [("aria-pressed", "true")]
+
+    def test_show_changes_does_not_click_when_changes_is_already_showing(self, monkeypatch):
+        monkeypatch.setattr(
+            "vip_tests.workbench.pages.rstudio_git_pane.expect", lambda _locator: MagicMock()
+        )
+        window = MagicMock()
+        window.get_by_role.return_value.get_attribute.return_value = "true"
+        ReviewChangesWindow(window).show_changes(1000)
+        window.get_by_role.return_value.click.assert_not_called()
 
     def test_stage_clicks_the_file_row_then_stage(self, monkeypatch):
         monkeypatch.setattr(
