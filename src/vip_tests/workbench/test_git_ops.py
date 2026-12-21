@@ -49,6 +49,7 @@ from vip_tests.workbench.pages.rstudio_git_pane import (
     ReviewChangesWindow,
     capture_on_failure,
     open_project_expr,
+    save_snapshot,
     wait_for_git_pane,
 )
 
@@ -584,14 +585,18 @@ def commit_from_git_pane(page: Page, git_session_ctx: dict):
     with capture_on_failure(page, "pane-commit"):
         window = ReviewChangesWindow.open(page, TIMEOUT_DIALOG)
         git_session_ctx["review_window"] = window
+        save_snapshot(page, "review-opened")
         window.stage_all(TIMEOUT_DIALOG)
+        save_snapshot(page, "review-staged")
         window.commit(message, _TIMEOUT_GIT_NETWORK)
+        save_snapshot(page, "review-committed")
 
 
 @when("I push the commit from the RStudio Git pane")
 def push_from_git_pane(page: Page, git_session_ctx: dict, git_cfg, _wb_git_cleanup_state: dict):
     with capture_on_failure(page, "pane-push"):
         git_session_ctx["review_window"].push(_TIMEOUT_GIT_NETWORK)
+        save_snapshot(page, "review-pushed")
     auth_url = _inject_token_into_url(git_cfg.clone_url, git_cfg.token)
     _wb_git_cleanup_state["pending"].append((auth_url, git_session_ctx["branch"]))
 

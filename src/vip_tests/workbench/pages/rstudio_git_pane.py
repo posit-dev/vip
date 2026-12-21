@@ -45,6 +45,12 @@ class RStudioGitPane:
     SWITCH_PROJECT_CONFIRM = "#rstudio_dlg_yes, button:text-is('Yes')"
 
 
+def select_git_tab(page: Page, timeout: int) -> None:
+    """Select the Git tab; its toolbar is not rendered while another tab of the pane is active."""
+    page.locator(RStudioGitPane.GIT_TAB).click(timeout=timeout)
+    expect(page.locator(RStudioGitPane.GIT_PANEL)).to_be_visible(timeout=timeout)
+
+
 def open_project_expr(path: str) -> str:
     """Return the R expression that opens *path* as an RStudio project.
 
@@ -93,7 +99,9 @@ class ReviewChangesWindow:
 
     @classmethod
     def open(cls, page: Page, timeout: int) -> ReviewChangesWindow:
-        """Click Commit in the Git pane and return the window it opens."""
+        """Select the Git tab, click Commit and return the window it opens."""
+        select_git_tab(page, timeout)
+        save_snapshot(page, "git-tab-selected")
         with page.context.expect_page(timeout=timeout) as opened:
             page.locator(RStudioGitPane.COMMIT_BUTTON).click(timeout=timeout)
         window = opened.value
@@ -177,6 +185,11 @@ def capture_on_failure(page: Page, label: str, directory: Path | None = None) ->
         raise AssertionError(
             f"{label} failed: {exc!r}\n{_save_diagnostics(page, label, directory)}"
         ) from exc
+
+
+def save_snapshot(page: Page, label: str, directory: Path | None = None) -> None:
+    """Save the diagnostics files for a passing step, so a run shows the real DOM at that point."""
+    _save_diagnostics(page, label, directory)
 
 
 def _save_diagnostics(page: Page, label: str, directory: Path | None) -> str:

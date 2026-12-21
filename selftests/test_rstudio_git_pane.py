@@ -38,6 +38,21 @@ class TestOpenProjectExpr:
         assert 'openProject("/tmp/a\\"b\\\\c")' in expr
 
 
+class TestOpen:
+    def test_selects_the_git_tab_before_clicking_commit(self, monkeypatch, tmp_path):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(
+            "vip_tests.workbench.pages.rstudio_git_pane.expect", lambda _locator: MagicMock()
+        )
+        page = MagicMock()
+        clicked: list[str] = []
+        page.locator.side_effect = lambda sel: MagicMock(
+            click=lambda **_: clicked.append(sel), is_visible=lambda: True
+        )
+        ReviewChangesWindow.open(page, 1000)
+        assert clicked == [RStudioGitPane.GIT_TAB, RStudioGitPane.COMMIT_BUTTON]
+
+
 class TestReviewChangesWindow:
     def test_locators_use_roles_and_names(self):
         window = MagicMock()
