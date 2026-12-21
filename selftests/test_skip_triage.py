@@ -31,6 +31,7 @@ TRIAGED_FILES = [
     "connect/test_email.py",
     "connect/test_packages.py",
     "connect/test_runtime_versions.py",
+    "connect/test_scheduled_content.py",
     "connect/test_users.py",
     "cross_product/test_resources.py",
     "cross_product/test_ssl.py",

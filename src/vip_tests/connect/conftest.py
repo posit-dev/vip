@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import tarfile
+import uuid
 
 import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -29,16 +30,26 @@ def api_key_configured(vip_config):
     )
 
 
-_LOGIN_FORM_TESTS = {"test_connect_login_ui", "test_connect_login_wrong_password"}
+# Providers whose sign-in is Connect's own username/password form (LDAP checks the
+# password against the directory behind the same form), so a wrong password can be submitted.
+_NATIVE_FORM_PROVIDERS = ("password", "ldap")
 
 
-def is_login_form_test(node) -> bool:
-    """Whether *node* is a scenario that must exercise the login form.
+def native_form_provider(auth_provider: str) -> bool:
+    """Whether *auth_provider* signs in through Connect's own password form."""
+    return auth_provider in _NATIVE_FORM_PROVIDERS
 
-    pytest-playwright parametrizes every browser test, so `node.name` carries a
-    `[chromium]` suffix; `originalname` is the bare function name.
+
+def starts_signed_out(node, auth_provider: str) -> bool:
+    """Whether the Connect login scenario *node* must start without stored auth state.
+
+    Under LDAP the login scenario keeps the session --headless-auth signed in with
+    through the form; only the wrong-password scenario needs a logged-out browser.
     """
-    return getattr(node, "originalname", node.name) in _LOGIN_FORM_TESTS
+    name = getattr(node, "originalname", node.name)
+    if name == "test_connect_login_wrong_password":
+        return native_form_provider(auth_provider)
+    return name == "test_connect_login_ui" and auth_provider == "password"
 
 
 def assert_authenticated(page) -> None:
@@ -67,6 +78,15 @@ def assert_not_authenticated(page) -> None:
     assert page.locator(LoginPage.FORM).is_visible(), (
         f"The login form is gone at {page.url} but no account menu appeared"
     )
+
+
+def unique_content_name(prefix: str) -> str:
+    """Return *prefix* plus a random suffix, so creating it never collides with other content.
+
+    ``ConnectClient.create_content`` deletes an existing item of the same name on a 409,
+    so a fixed name could delete customer content or another run's item.
+    """
+    return f"{prefix}-{uuid.uuid4().hex[:8]}"
 
 
 def _make_tar_gz(files: dict[str, str]) -> bytes:

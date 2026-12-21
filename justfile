@@ -134,6 +134,20 @@ report-selftest:
     uv run pytest selftests/
     cd report && uv run quarto render
 
+# Requires PCT_LICENSE and PWB_LICENSE. Then sign in as the seeded user:
+#   VIP_TEST_USERNAME=vip_test VIP_TEST_PASSWORD=vip_test_password \
+#     vip verify --config vip.toml --headless-auth --categories "connect or workbench"
+# with `[auth] provider = "ldap"` in vip.toml and the products at http://connect.vip.test:3939 and
+# http://workbench.vip.test:8787 (add `127.0.0.1 connect.vip.test workbench.vip.test` to /etc/hosts).
+# Start the LDAP sign-in E2E stack (OpenLDAP + Connect + Workbench, provider = "ldap").
+ldap-up: _check-env
+    docker compose -f compose.ldap.yml up -d --build --wait
+    @docker compose -f compose.ldap.yml ps
+
+# Stop the LDAP sign-in E2E stack and remove its volumes (Connect data, home dirs)
+ldap-down:
+    docker compose -f compose.ldap.yml down -v
+
 # Start the mock-IdP E2E stack (Keycloak + Connect + Workbench, real OIDC).
 # Requires PCT_LICENSE and PWB_LICENSE. Add vip.test hostnames to /etc/hosts
 # first: `127.0.0.1 keycloak.vip.test connect.vip.test workbench.vip.test`.
