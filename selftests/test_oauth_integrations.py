@@ -136,6 +136,11 @@ class TestClient:
             "config": {"client_id": "c"},
         }
 
+    def test_errors_carry_connects_message(self):
+        client, _ = _client(lambda r: httpx.Response(400, json={"error": "bad association"}))
+        with pytest.raises(httpx.HTTPStatusError, match="bad association"):
+            client.set_content_oauth_integrations("c1", ["i1"])
+
     def test_delete_tolerates_a_missing_integration(self):
         client, _ = _client(lambda r: httpx.Response(404, json={"error": "gone"}))
         client.delete_oauth_integration("g")

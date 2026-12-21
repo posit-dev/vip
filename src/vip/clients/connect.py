@@ -329,6 +329,21 @@ class ConnectClient(BaseClient):
 
     # -- OAuth integrations -------------------------------------------------
 
+    @staticmethod
+    def _raise_with_detail(resp: httpx.Response) -> None:
+        """Like ``raise_for_status``, but the error message carries Connect's error text."""
+        if resp.is_success:
+            return
+        try:
+            detail = str(resp.json().get("error", ""))
+        except ValueError:
+            detail = resp.text[:200]
+        raise httpx.HTTPStatusError(
+            f"{resp.status_code} for {resp.request.method} {resp.request.url.path}: {detail}",
+            request=resp.request,
+            response=resp,
+        )
+
     def list_oauth_integrations(self) -> list[dict[str, Any]]:
         """Return every OAuth integration visible to the client's API key.
 
@@ -336,7 +351,7 @@ class ConnectClient(BaseClient):
         (404, or 402 when the license tier does not include it).
         """
         resp = self._client.get("/v1/oauth/integrations")
-        resp.raise_for_status()
+        self._raise_with_detail(resp)
         return resp.json()
 
     def create_oauth_integration(
@@ -345,14 +360,14 @@ class ConnectClient(BaseClient):
         """Create an OAuth integration from *template*; needs an administrator key."""
         payload = {"name": name, "description": description, "template": template, "config": config}
         resp = self._client.post("/v1/oauth/integrations", json=payload)
-        resp.raise_for_status()
+        self._raise_with_detail(resp)
         return resp.json()
 
     def delete_oauth_integration(self, guid: str) -> None:
         """Delete an OAuth integration; an integration that is already gone is not an error."""
         resp = self._client.delete(f"/v1/oauth/integrations/{guid}")
         if resp.status_code != 404:
-            resp.raise_for_status()
+            self._raise_with_detail(resp)
 
     def verify_oauth_integration(self, guid: str) -> dict[str, Any]:
         """Ask Connect to simulate a credential exchange for the integration.
@@ -377,13 +392,13 @@ class ConnectClient(BaseClient):
         resp = self._client.put(
             f"/v1/content/{content_guid}/oauth/integrations/associations", json=body
         )
-        resp.raise_for_status()
+        self._raise_with_detail(resp)
 
     def set_content_environment(self, guid: str, variables: dict[str, str]) -> None:
         """Set environment variables on a content item."""
         body = [{"name": name, "value": value} for name, value in variables.items()]
         resp = self._client.patch(f"/v1/content/{guid}/environment", json=body)
-        resp.raise_for_status()
+        self._raise_with_detail(resp)
 
     def cleanup_oauth_integrations(self, name_prefix: str) -> int:
         """Delete every OAuth integration whose name starts with *name_prefix*.

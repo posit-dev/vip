@@ -87,7 +87,6 @@ def deploy_exchange_content(
     content = connect_client.create_content(_CONTENT_NAME)
     guid = content["guid"]
     _connect_created_guids.append(guid)
-    connect_client.set_content_oauth_integrations(guid, [oauth_exchange_integration])
     connect_client.set_content_environment(
         guid,
         content_environment(
@@ -106,6 +105,7 @@ def deploy_exchange_content(
     output = "\n".join(task.get("output", []) or [])
     assert task.get("finished"), f"Deployment did not finish within {timeout}s\n{output}"
     assert task.get("code") == 0, f"Deployment failed: {task.get('error')}\n{output}"
+    connect_client.set_content_oauth_integrations(guid, [oauth_exchange_integration])
     return {
         "guid": guid,
         "integration": oauth_exchange_integration,
