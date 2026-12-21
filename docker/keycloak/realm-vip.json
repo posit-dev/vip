@@ -24,6 +24,20 @@
       "webOrigins": ["https://connect.vip.test:3939"]
     },
     {
+      "clientId": "vip-oauth-integration",
+      "name": "VIP Connect OAuth integration (mock-IdP E2E)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "secret": "vip-oauth-integration-secret",
+      "redirectUris": [
+        "https://connect.vip.test:3939/__oauth__/integrations/callback"
+      ],
+      "webOrigins": ["https://connect.vip.test:3939"]
+    },
+    {
       "clientId": "vip-workbench",
       "name": "VIP Workbench (mock-IdP E2E)",
       "enabled": true,

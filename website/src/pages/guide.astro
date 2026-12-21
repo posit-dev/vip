@@ -261,7 +261,7 @@ vip verify --connect-url https://connect.example.com -- -x --tb=long</code></pre
                 <tr>
                   <td>Connect</td>
                   <td><code>connect</code></td>
-                  <td>Login, deploy, data sources, packages, email</td>
+                  <td>Login, deploy, data sources, OAuth integrations, packages, email</td>
                 </tr>
                 <tr>
                   <td>Workbench</td>
@@ -350,6 +350,32 @@ curl -fsSL https://raw.githubusercontent.com/posit-dev/vip/vX.Y.Z/vip.toml.examp
           <p>
             Each product section (Connect, Workbench, Package Manager) can be
             enabled or disabled individually. The template lists every setting.
+          </p>
+          <h3 id="oauth-integrations">OAuth integrations</h3>
+          <p>
+            List the OAuth integrations your Connect should provide under
+            <code>[connect] oauth_integrations</code>. VIP checks that each one
+            exists, asks Connect to verify Service Account integrations, and
+            confirms that the authorization and token endpoints in each
+            integration's configuration answer. It needs an administrator API
+            key.
+          </p>
+          <p>
+            To test the whole path, add a
+            <code>[connect.oauth_token_exchange]</code> table that names an
+            OAuth app. VIP registers a temporary Viewer integration for it,
+            deploys a small app that asks Connect for the viewer's access token,
+            signs the test user in to the integration, and checks that a token
+            came back. Run it with <code>--interactive-auth</code> or
+            <code>--headless-auth</code>, and set the app's client secret in
+            <code>VIP_OAUTH_CLIENT_SECRET</code> (never in the file). The
+            integration and the app are deleted afterwards.
+          </p>
+          <p>
+            Workbench keeps its integrations in configuration files and has no
+            API to list or verify them, so VIP reports a
+            <code>[workbench] oauth_integrations</code> list as unproven rather
+            than passing it.
           </p>
           <p>
             Flags override the file for that run: product URLs and versions,

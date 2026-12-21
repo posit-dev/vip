@@ -234,3 +234,21 @@ def rejected_plaintext_on_tls(resp: httpx.Response) -> bool:
     return resp.status_code == 400 and any(
         sig in resp.content for sig in _PLAINTEXT_ON_TLS_SIGNATURES
     )
+
+
+_NO_TEX_MARKER = "No TeX installation was detected"
+
+
+def tex_not_installed(render_log: str) -> bool:
+    """Return True when a Quarto render log says the host has no TeX at all.
+
+    Quarto prints this before it runs any engine, so it separates "no TeX here"
+    (nothing to verify) from "TeX is installed but the render failed" (a real
+    failure).
+    """
+    return _NO_TEX_MARKER in render_log
+
+
+def is_pdf(body: bytes) -> bool:
+    """Return True when *body* is a nonempty PDF, judged by its ``%PDF-`` header."""
+    return len(body) > len(b"%PDF-") and body.startswith(b"%PDF-")

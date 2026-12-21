@@ -38,6 +38,27 @@ url = "https://connect.example.com"
 # Increase this for environments with slower package installation.
 deploy_timeout = 1200
 
+# OAuth integrations (Connect > System > Integrations) the deployment should provide, by name.
+# VIP checks that each one exists, runs Connect's own verification for Service Account
+# integrations, and confirms that the authorization and token endpoints in its configuration
+# answer. Needs an administrator API key and a Connect license that includes integrations.
+# oauth_integrations = ["Databricks", "Snowflake"]
+
+# End-to-end check that a viewer's OAuth access token reaches content. VIP registers a
+# throwaway custom Viewer integration for the OAuth app below, deploys a small Python app that
+# asks Connect for the viewer's token, signs the test user in to the integration in the
+# browser (so it needs --interactive-auth or --headless-auth), and asserts a token came back.
+# The integration and the content are deleted afterwards. The OAuth app must allow the redirect
+# URI https://<connect-host>/__oauth__/integrations/callback, and the test user must be
+# able to sign in to it without a prompt (an existing IdP session works).
+# The client secret comes from VIP_OAUTH_CLIENT_SECRET, never from this file; leave it unset
+# for a public client (PKCE only).
+# [connect.oauth_token_exchange]
+# client_id = "..."
+# authorization_uri = "https://idp.example.com/oauth2/authorize"
+# token_uri = "https://idp.example.com/oauth2/token"
+# scopes = "openid profile email"
+
 [workbench]
 enabled = true
 url = "https://workbench.example.com"
@@ -76,6 +97,13 @@ url = "https://workbench.example.com"
 # practical time budgets; values above 15 cause those scenarios to skip.
 # idle_timeout_minutes = 5   # must be ≤ 15 for the idle scenarios to run
 # idle_grace_seconds = 60    # seconds added on top of idle_timeout_minutes before asserting suspend
+
+# OAuth integrations configured on this Workbench (oauth-clients.conf, Databricks, Snowflake).
+# Workbench has no API that lists or verifies them, and a user gets a token only inside a
+# session after an interactive authorization, so VIP cannot check them. Listing names here makes
+# the run report them as unproven (exit code 6, or pass --allow-unproven) instead of silently
+# ignoring them. Leave it unset to skip the check.
+# oauth_integrations = ["snowflake"]
 
 # The in-session Chronicle data-collection test is gated by the top-level
 # [chronicle] enabled flag (see below); it launches an RStudio session and reads
@@ -153,6 +181,8 @@ provider = "password"
 
 # Identity provider for --headless-auth: "keycloak", "okta", "snowflake", "entra"
 # Only required when provider is "oidc", "saml", or "oauth2".
+# With provider = "ldap", --headless-auth signs in through the product's own login
+# form, so no idp is needed.
 # For Snowflake Native App deployments, use provider = "oauth2" and
 # idp = "snowflake"
 # Azure AD tenants use idp = "entra". Set a first and last name on the Entra

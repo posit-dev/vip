@@ -32,7 +32,11 @@ from vip.auth.sso import (
     _navigate_to_idp,
     _timeout_label,
 )
-from vip.auth.workbench import _authenticate_workbench, _wait_for_product_redirect
+from vip.auth.workbench import (
+    _authenticate_workbench,
+    _login_workbench_form,
+    _wait_for_product_redirect,
+)
 from vip.config import ProductConfig
 from vip.errors import AuthConfigError, AuthTimeoutError
 from vip.idp import SUPPORTED_IDPS, _sanitize_url, get_idp_strategy
@@ -124,6 +128,7 @@ def _run_login(
     headed: bool,
     do_login: LoginStep,
     workbench_provider: str = "",
+    workbench_form_login: Callable[[Page, str], str | None] | None = None,
 ) -> InteractiveAuthSession:
     """Run the browser login shared by the interactive and headless entry points.
 
@@ -131,7 +136,10 @@ def _run_login(
     resolves the URLs, launches Chromium (*headed* or headless), runs
     *do_login*, mints the Connect API key, visits Workbench, and returns the
     session.  *workbench_provider* only selects the protocol wording in
-    Workbench timeout messages.
+    Workbench timeout messages.  *workbench_form_login*, when set, signs in to
+    Workbench through its own login form instead of waiting for a session shared
+    with Connect; it returns a reason string on failure, like
+    :func:`_authenticate_workbench`.
     """
     # Resolve inferred https:// schemes after every fail-fast validation and
     # right before anything (Playwright or httpx) talks to the URLs, so a config
@@ -200,9 +208,12 @@ def _run_login(
         # Visit Workbench so the storage state includes its session cookies.
         workbench_auth_error: str | None = None
         if workbench_url and connect_url:
-            workbench_auth_error = _authenticate_workbench(
-                page, workbench_url, provider=workbench_provider
-            )
+            if workbench_form_login is not None:
+                workbench_auth_error = workbench_form_login(page, workbench_url)
+            else:
+                workbench_auth_error = _authenticate_workbench(
+                    page, workbench_url, provider=workbench_provider
+                )
 
         context.storage_state(path=str(storage_state_path))
 
@@ -427,6 +438,12 @@ def start_headless_auth(
     # OIDC/SAML/OAuth2 → IdP form automation; password/LDAP → native form.
     uses_idp = provider.strip().lower() in _IDP_PROVIDERS
     fill_login = None
+    workbench_form_login: Callable[[Page, str], str | None] | None = None
+    if not uses_idp:
+        # No IdP session to share, so Workbench needs its own form sign-in.
+        def workbench_form_login(page: Page, url: str) -> str | None:
+            return _login_workbench_form(page, url, username, password, provider=provider)
+
     if uses_idp:
         if not idp:
             supported = ", ".join(f'"{name}"' for name in sorted(SUPPORTED_IDPS))
@@ -481,4 +498,5 @@ def start_headless_auth(
         headed=False,
         do_login=login,
         workbench_provider=provider,
+        workbench_form_login=workbench_form_login,
     )

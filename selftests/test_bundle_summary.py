@@ -27,6 +27,7 @@ from vip.config import (
     ConnectConfig,
     DataSourceEntry,
     GitTestConfig,
+    OAuthTokenExchangeConfig,
     PackageManagerConfig,
     VIPConfig,
     WorkbenchConfig,
@@ -41,6 +42,7 @@ _VIP_SECRET_ENV = (
     "VIP_CONNECT_API_KEY",
     "VIP_WORKBENCH_API_KEY",
     "VIP_GIT_TOKEN",
+    "VIP_OAUTH_CLIENT_SECRET",
     "VIP_PACKAGE_MANAGER_TOKEN",
     "VIP_PM_TOKEN",
     "VIP_TEST_USERNAME",
@@ -53,6 +55,7 @@ SECRETS = {
     "connect.api_key": "SECRET-connect-api-key",
     "workbench.api_key": "SECRET-workbench-api-key",
     "workbench.git_test.token": "SECRET-git-token",
+    "connect.oauth_token_exchange.client_secret": "SECRET-oauth-client-secret",
     "clone_url user": "SECRET-git-user-token",
     "clone_url query": "SECRET-git-query-token",
     "package_manager.token": "SECRET-pm-token",
@@ -76,6 +79,13 @@ def full_config() -> VIPConfig:
         connect=ConnectConfig(
             url=f"https://cuser:{SECRETS['connect.url password']}@connect.example.com",
             api_key=SECRETS["connect.api_key"],
+            oauth_integrations=["Databricks"],
+            oauth_token_exchange=OAuthTokenExchangeConfig(
+                client_id="vip-client",
+                client_secret=SECRETS["connect.oauth_token_exchange.client_secret"],
+                authorization_uri="https://idp.example.com/auth",
+                token_uri="https://idp.example.com/token",
+            ),
         ),
         workbench=WorkbenchConfig(
             url="https://workbench.example.com",
@@ -233,7 +243,14 @@ def test_every_repr_masked_field_is_a_secret():
     # Every field that can hold a str, in a list, or in a dict gets a distinct
     # sentinel, so a new hidden field is found.
     classes = _config_classes(VIPConfig)
-    known = {ConnectConfig, WorkbenchConfig, GitTestConfig, PackageManagerConfig, AuthConfig}
+    known = {
+        ConnectConfig,
+        WorkbenchConfig,
+        GitTestConfig,
+        OAuthTokenExchangeConfig,
+        PackageManagerConfig,
+        AuthConfig,
+    }
     assert known | {DataSourceEntry} <= {cls for cls, _ in classes}
     hidden: set[str] = set()
     for cls, prefix in classes:
@@ -268,6 +285,9 @@ _SET_ONE_SECRET = {
     "workbench.api_key": lambda v: VIPConfig(workbench=WorkbenchConfig(api_key=v)),
     "workbench.git_test.token": lambda v: VIPConfig(
         workbench=WorkbenchConfig(git_test=GitTestConfig(token=v))
+    ),
+    "connect.oauth_token_exchange.client_secret": lambda v: VIPConfig(
+        connect=ConnectConfig(oauth_token_exchange=OAuthTokenExchangeConfig(client_secret=v))
     ),
     "package_manager.token": lambda v: VIPConfig(package_manager=PackageManagerConfig(token=v)),
     "auth.password": lambda v: VIPConfig(auth=AuthConfig(password=v)),
@@ -631,6 +651,17 @@ def test_summary_redacts_a_host_that_is_not_a_plain_host(url, summary):
     assert strip_url_userinfo(url) == summary
 
 
+def test_oauth_exchange_urls_are_scanned_for_credentials():
+    exchange = OAuthTokenExchangeConfig(
+        client_id="c",
+        authorization_uri="https://u:URL-PASS-0123@idp.example.com/auth",
+        token_uri="https://idp.example.com/token?api_key=URL-KEY-0123",
+    )
+    config = VIPConfig(connect=ConnectConfig(oauth_token_exchange=exchange))
+    values = {value for _, value in secret_values(config)}
+    assert {"URL-PASS-0123", "URL-KEY-0123"} <= values
+
+
 def test_each_part_of_a_url_has_its_own_label():
     conn = "postgresql://appuser@db.example.com:5432/app?sslmode=require&password=PG-PASS-0123"
     config = VIPConfig(
@@ -654,6 +685,11 @@ _INLINE_FOR_ENV = {
     "VIP_TEST_PASSWORD": lambda: VIPConfig(auth=AuthConfig(password="INLINE-0123")),
     "VIP_GIT_TOKEN": lambda: VIPConfig(
         workbench=WorkbenchConfig(git_test=GitTestConfig(token="INLINE-0123"))
+    ),
+    "VIP_OAUTH_CLIENT_SECRET": lambda: VIPConfig(
+        connect=ConnectConfig(
+            oauth_token_exchange=OAuthTokenExchangeConfig(client_secret="INLINE-0123")
+        )
     ),
     "VIP_TEST_TOTP_SECRET": VIPConfig,
 }

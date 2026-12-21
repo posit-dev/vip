@@ -150,6 +150,7 @@ class TestPositronShellRun:
         assert "subprocess.Popen(['bash', p]" in py[0]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="runs the launched command in a POSIX bash")
 def test_the_python_launch_expression_runs_the_command_and_removes_its_script(tmp_path):
     out = tmp_path / "out.txt"
     expr = exec_mod._python_launch_expr(f"echo 'it works' > {out}")

@@ -355,6 +355,10 @@ jobs:
             #                        since a Suspend sent before rsession listens
             #                        kills the session
             #   test_publish_to_connect — deselected, Connect is disabled here
+            #   test_quarto_pdf      renders a Quarto document with LuaLaTeX as the test
+            #                        user; the image ships Quarto and TinyTeX, so it
+            #                        must pass, and the step after the suite proves
+            #                        it goes red when the TeX tree is not writable
             files="${files}
               src/vip_tests/workbench/test_sessions.py
               src/vip_tests/workbench/test_session_idle.py
@@ -365,6 +369,7 @@ jobs:
               src/vip_tests/workbench/test_runtime_versions.py
               src/vip_tests/workbench/test_chronicle.py
               src/vip_tests/workbench/test_publish_to_connect.py
+              src/vip_tests/workbench/test_quarto_pdf.py
             "
           fi
           # shellcheck disable=SC2086 # word splitting is how the file list is passed
@@ -478,6 +483,28 @@ jobs:
           CID: ${{ steps.workbench.outputs.CONTAINER_ID }}
           # The PAM probe signs in with the real password after the wrong one; the
           # first command's inline assignment overrides this for its own run.
+          VIP_TEST_PASSWORD: ${{ steps.workbench.outputs.WORKBENCH_PASSWORD }}
+
+      # The Quarto PDF check must notice a TeX install the session user cannot
+      # write to: LuaLaTeX then has no place for its font cache and the render
+      # fails. Point TEXMFVAR and TEXMFCACHE at the root-owned system tree, rerun
+      # the check as the configured user, and require it to go red with the render
+      # failure (not a setup error). The original texmf.cnf is put back after.
+      # Full tier only, where the check runs.
+      - name: Require the Quarto PDF check to fail when TeX is not writable
+        if: ${{ (inputs.suite || (github.event_name == 'schedule' && 'full' || 'gate')) == 'full' }}
+        run: |
+          docker exec "${CID}" sh -c 'f="$(kpsewhich -var-value TEXMFDIST)/web2c/texmf.cnf"
+            cp "$f" /tmp/texmf.cnf.orig
+            sed -i -E "s#^TEXMFVAR = .*#TEXMFVAR = \$TEXMFSYSVAR#; s#^TEXMFCACHE = .*#TEXMFCACHE = \$TEXMFSYSVAR#" "$f"
+            grep -E "^(TEXMFVAR|TEXMFCACHE) " "$f"'
+          uv run pytest src/vip_tests/workbench/test_quarto_pdf.py \
+            -n0 --vip-config=vip.toml --junitxml=red-quarto.xml || true
+          docker exec "${CID}" sh -c 'cp /tmp/texmf.cnf.orig "$(kpsewhich -var-value TEXMFDIST)/web2c/texmf.cnf"'
+          uv run python scripts/ci/expect_red.py --message "Quarto render to PDF failed" \
+            red-quarto.xml test_quarto_pdf_render
+        env:
+          CID: ${{ steps.workbench.outputs.CONTAINER_ID }}
           VIP_TEST_PASSWORD: ${{ steps.workbench.outputs.WORKBENCH_PASSWORD }}
 
       # Tolerant, unretried upload -- see connect-smoke.yml's "Upload test

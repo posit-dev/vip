@@ -14,6 +14,7 @@ from playwright.sync_api import (
 from vip.auth.sso import (
     _IDP_ROUNDTRIP_TIMEOUT_SECONDS,
     _describe_final_page_state,
+    _fill_product_login,
     _protocol_label,
     _strip_url_query,
     _timeout_label,
@@ -182,6 +183,33 @@ def wait_for_saml_acs_to_settle(page: Page, timeout: float) -> None:
             page.wait_for_url(lambda u: "/saml/acs" not in u.lower(), timeout=timeout)
     except Exception:  # noqa: BLE001 - a stuck callback is classified by the caller
         pass
+
+
+def _login_workbench_form(
+    page: Page, workbench_url: str, username: str, password: str, *, provider: str = ""
+) -> str | None:
+    """Sign in to Workbench through its own login form, for password and LDAP auth.
+
+    Under those providers Workbench shares no session with Connect, so after the
+    Connect login the browser has to sign in to Workbench separately. Returns
+    ``None`` on success, or a short reason Workbench sign-in did not complete,
+    stashed on :class:`InteractiveAuthSession` like :func:`_authenticate_workbench`'s.
+    """
+    wb_base = workbench_url.rstrip("/").lower()
+    info(f"\n>>> Signing in to Workbench at {workbench_url} ...")
+    try:
+        page.goto(workbench_url)
+        page.wait_for_load_state("domcontentloaded")
+        if page.url.lower().startswith(wb_base) and not _on_login_page(page.url):
+            info(f">>> Workbench already signed in. Landed at: {page.url}\n")
+            return None
+        _fill_product_login(page, username, password)
+        _wait_for_product_redirect(page, workbench_url, provider=provider)
+    except AuthTimeoutError as exc:
+        return f"Workbench sign-in with the test credentials did not complete: {exc}"
+    except PlaywrightError as exc:
+        return f"Workbench sign-in with the test credentials failed: {exc}"
+    return None
 
 
 def _authenticate_workbench(page: Page, workbench_url: str, *, provider: str = "") -> str | None:
