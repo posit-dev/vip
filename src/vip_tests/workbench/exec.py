@@ -1299,6 +1299,62 @@ def _focus_terminal(page: Page, timeout: int = 30_000) -> None:
 # Milliseconds to let a terminal created by terminal_run start its shell before the first line.
 _NEW_TERMINAL_SETTLE_MS = 3_000
 
+
+def _retype_terminal_line(
+    page: Page, line: str, timeout: int, *, select_terminal_tab: bool = False
+) -> None:
+    """Refocus the terminal, clear its input with Ctrl+C, and type *line* and Enter once more.
+
+    Only called after the capture file proved the first line never ran, so this cannot run a
+    command twice. Ctrl+C clears a line that was typed but not submitted.
+    """
+    if select_terminal_tab:
+        # Positron's console readback moves the panel to the Console tab; select Terminal again.
+        try:
+            page.get_by_role("tab", name=re.compile(r"^Terminal\b", re.I)).first.click(
+                timeout=3_000
+            )
+        except Exception:  # noqa: BLE001 - the focus step below still decides the outcome
+            pass
+    _focus_terminal(page, timeout=timeout)
+    terminal_input = _visible_terminal_input(page)
+    terminal_input.press("Control+C")
+    _deliver_terminal_line(page, terminal_input, line)
+    terminal_input.press("Enter")
+
+
+# Seconds a Positron terminal command has to create its capture file, and the cap on one
+# existence check through the R console.
+_POSITRON_DELIVERY_WINDOW_S = 20.0
+_POSITRON_EXISTS_ATTEMPT_MS = 6_000
+
+
+def _confirm_positron_delivery(page: Page, tmpfile: str, window_s: float | None = None) -> None:
+    """Raise ExecError unless the command's capture file exists within *window_s*.
+
+    The check goes through the Positron console, which keeps answering while the terminal is
+    stuck, so a missing file means the line never reached the shell, not that the console is
+    unhealthy.
+    """
+    window_s = _POSITRON_DELIVERY_WINDOW_S if window_s is None else window_s
+    deadline = time.monotonic() + window_s
+    last_error = "the console did not answer"
+    while True:
+        try:
+            if file_exists(page, tmpfile, timeout=_POSITRON_EXISTS_ATTEMPT_MS, lang="r"):
+                return
+            last_error = "the file does not exist"
+        except Exception as exc:  # noqa: BLE001 - any console error means "not seen yet"
+            last_error = f"{type(exc).__name__}: {exc}"
+        if time.monotonic() >= deadline:
+            raise ExecError(
+                f"terminal_run: the command was not delivered to a shell -- its capture file "
+                f"{tmpfile!r} did not appear within {window_s:.0f}s. The terminal did not receive "
+                f"the typed line. Last check: {last_error}"
+            )
+        time.sleep(1.0)
+
+
 # How long a VS Code terminal command has to create its capture file before terminal_run
 # reports it as not delivered. The redirect creates the file the moment the shell starts the
 # command, so a file still missing after this window means the shell never received the line.
@@ -1498,6 +1554,13 @@ def terminal_run(
     last_readback_error: str | None = None
     readback_successes = 0
 
+    if ide == "positron":
+        try:
+            _confirm_positron_delivery(page, tmpfile)
+        except ExecError:
+            _retype_terminal_line(page, shell_cmd, timeout, select_terminal_tab=True)
+            _confirm_positron_delivery(page, tmpfile)
+
     if ide == "vscode":
         try:
             _confirm_vscode_delivery(page, tmpfile)
@@ -1505,10 +1568,7 @@ def terminal_run(
             # The capture file is created the moment the shell starts the command, so its
             # absence proves the line never ran. Clear whatever was typed and send it once more;
             # a second miss is reported as not delivered.
-            _focus_terminal(page, timeout=timeout)
-            terminal_input.press("Control+C")
-            _deliver_terminal_line(page, terminal_input, shell_cmd)
-            terminal_input.press("Enter")
+            _retype_terminal_line(page, shell_cmd, timeout)
             _confirm_vscode_delivery(page, tmpfile)
         # VS Code: poll the one-line sentinel file (donefile) in the Monaco
         # editor. It is a single line, so Monaco's viewport virtualization
