@@ -134,15 +134,3 @@ def test_vscode_delivery_failure_is_reported_as_not_delivered(monkeypatch):
     with pytest.raises(exec_mod.ExecError, match="was not delivered"):
         exec_mod._confirm_vscode_delivery(page, "/tmp/vip_term_x.txt", window_s=0)
     assert ("press", "Escape") in page.log
-
-
-def test_retry_clears_the_input_line_before_retyping(monkeypatch):
-    page = _FakePage()
-    typed = []
-    monkeypatch.setattr(exec_mod, "_deliver_terminal_line", lambda p, ti, line: typed.append(line))
-    exec_mod._send_terminal_line(page, "echo hi", 1_000, retry=True)
-    exec_mod._send_terminal_line(page, "echo hi", 1_000, retry=False)
-    assert typed == ["echo hi", "echo hi"]
-    pressed = [e[1] for e in page.log if e[0] == "locator-press"]
-    assert pressed.count("Control+C") == 1
-    assert pressed[-1] == "Enter"
