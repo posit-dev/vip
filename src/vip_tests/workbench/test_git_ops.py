@@ -449,31 +449,19 @@ def _do_branch_commit(
 
     q_clone_dir = shlex.quote(clone_dir)
     q_branch = shlex.quote(branch)
-
-    # Set git identity so the commit does not fail on unconfigured authors
-    terminal_run(
-        page,
-        f"cd {q_clone_dir} && git config user.email vip@posit.co && git config user.name VIP",
-        readback_lang=readback_lang,
-    )
-
-    terminal_run(
-        page,
-        f"cd {q_clone_dir} && git checkout -b {q_branch}",
-        readback_lang=readback_lang,
-    )
-
-    # Write a unique test file so the commit has actual content
     timestamp = time.time_ns()
-    terminal_run(
-        page,
-        f'cd {q_clone_dir} && echo "vip test {timestamp}" > vip_test_{timestamp}.txt',
-        readback_lang=readback_lang,
-    )
 
+    # One terminal_run for the whole local sequence: every call costs an editor
+    # (VS Code) or console (Positron) readback, and a slow readback on a cold IDE
+    # is what times out, not git. The identity is set so the commit does not fail on
+    # an unconfigured author, and the file is unique so the commit has real content.
     terminal_run(
         page,
-        f"cd {q_clone_dir} && git add . && git commit -m 'vip test commit {timestamp}'",
+        f"cd {q_clone_dir} && git config user.email vip@posit.co && git config user.name VIP && "
+        f"git checkout -b {q_branch} && "
+        f'echo "vip test {timestamp}" > vip_test_{timestamp}.txt && '
+        f"git add . && git commit -m 'vip test commit {timestamp}'",
+        timeout=_TIMEOUT_GIT_NETWORK,
         readback_lang=readback_lang,
     )
 

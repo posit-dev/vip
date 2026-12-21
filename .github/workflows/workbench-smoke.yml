@@ -16,6 +16,7 @@ on:
       - '.github/actions/check-smoke-status/**'
       - 'scripts/ci/expect_red.py'
       - 'scripts/ci/git-server.sh'
+      - 'scripts/ci/expect_passed.py'
   pull_request:
   # Scheduled/manual runs fan the suite out across the Workbench support window
   # (see the set-matrix job). PR/push runs stay single-version.
@@ -81,6 +82,7 @@ jobs:
               - '.github/actions/check-smoke-status/**'
               - 'scripts/ci/expect_red.py'
               - 'scripts/ci/git-server.sh'
+              - 'scripts/ci/expect_passed.py'
 
   # Emit the Workbench version list for the product job. PR/push runs the
   # current release only (single required check, unchanged); scheduled/manual
@@ -386,27 +388,8 @@ jobs:
       - name: Require the Git push scenarios to pass
         if: ${{ !cancelled() && env.SUITE == 'full' }}
         run: |
-          python3 - << 'PY'
-          import sys
-          import xml.etree.ElementTree as ET
-
-          wanted = ("test_push_rstudio", "test_push_vscode", "test_push_positron")
-          cases = list(ET.parse("smoke-results.xml").getroot().iter("testcase"))
-          failed = []
-          for name in wanted:
-              matches = [c for c in cases if c.get("name") == name]
-              outcome = "missing"
-              if len(matches) == 1:
-                  outcome = next(
-                      (c.tag for c in matches[0] if c.tag in ("failure", "error", "skipped")),
-                      "passed",
-                  )
-              print(f"{name}: {outcome}")
-              if outcome != "passed":
-                  failed.append(name)
-          if failed:
-              sys.exit(f"these must pass, not skip or fail: {failed}")
-          PY
+          uv run python scripts/ci/expect_passed.py smoke-results.xml \
+            test_push_rstudio test_push_vscode test_push_positron
 
       # A check that passes against a broken deployment proves nothing (#625). Rerun
       # the login and reachability checks with a wrong password and an unreachable

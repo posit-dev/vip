@@ -1,0 +1,57 @@
+"""Tests for scripts/ci/expect_passed.py, which requires named scenarios to pass."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts" / "ci"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from expect_passed import main  # noqa: E402
+
+_REPORT = """<testsuites><testsuite>
+<testcase classname="g" name="test_push_rstudio[chromium]@workbench_git_ops"/>
+<testcase classname="g" name="test_push_vscode[chromium]@git_ops"><skipped message="x"/></testcase>
+<testcase classname="g" name="test_push_positron[chromium]@git_ops">
+<failure message="boom"/></testcase>
+<testcase classname="g" name="test_push_errored[chromium]"><error message="setup"/></testcase>
+<testcase classname="g" name="test_clone_rstudio[chromium]@workbench_git_ops"/>
+</testsuite></testsuites>"""
+
+
+def _run(tmp_path, capsys, *names):
+    report = tmp_path / "r.xml"
+    report.write_text(_REPORT, encoding="utf-8")
+    code = main([str(report), *names])
+    return code, capsys.readouterr().out
+
+
+def test_a_name_matches_the_parametrized_test_id(tmp_path, capsys):
+    code, out = _run(tmp_path, capsys, "test_push_rstudio", "test_clone_rstudio")
+    assert code == 0
+    assert "All 2 checks passed" in out
+
+
+def test_a_skip_fails(tmp_path, capsys):
+    code, out = _run(tmp_path, capsys, "test_push_vscode")
+    assert code == 1
+    assert "skipped" in out
+
+
+def test_a_failure_or_error_fails(tmp_path, capsys):
+    assert _run(tmp_path, capsys, "test_push_positron")[0] == 1
+    assert _run(tmp_path, capsys, "test_push_errored")[0] == 1
+
+
+def test_a_name_that_matches_nothing_fails(tmp_path, capsys):
+    code, out = _run(tmp_path, capsys, "test_push_nowhere")
+    assert code == 1
+    assert "no test case matched" in out
+
+
+def test_usage_error_without_names(tmp_path, capsys):
+    report = tmp_path / "r.xml"
+    report.write_text(_REPORT, encoding="utf-8")
+    assert main([str(report)]) == 2
