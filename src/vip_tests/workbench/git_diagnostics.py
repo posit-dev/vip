@@ -30,6 +30,16 @@ _TEXT_PROBES = {
     "dialog": ".monaco-dialog-modal-block",
 }
 
+# Regions that can show the typed command, and so the token, in a screenshot; they are painted
+# over because an image cannot be scrubbed the way the text is.
+_MASKED_SELECTORS = (
+    ".xterm",
+    ".terminal-wrapper",
+    ".positron-console",
+    ".console-instance",
+    ".quick-input-widget",
+)
+
 _TOKEN_URL = re.compile(r"(x-token-auth:)[^@\s'\"]+(@)")
 
 
@@ -63,7 +73,11 @@ def save_terminal_diagnostics(page, label: str, command: str, error: str = "") -
         except Exception as exc:  # noqa: BLE001 - one missing probe must not stop the others
             report[key] = f"{type(exc).__name__}: {exc}"
     try:
-        page.screenshot(path=str(directory / "page.png"), full_page=True)
+        page.screenshot(
+            path=str(directory / "page.png"),
+            full_page=True,
+            mask=[page.locator(selector) for selector in _MASKED_SELECTORS],
+        )
     except Exception as exc:  # noqa: BLE001 - the text report is still worth writing
         report["screenshot_error"] = f"{type(exc).__name__}: {exc}"
     try:
