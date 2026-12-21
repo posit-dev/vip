@@ -430,3 +430,56 @@ def test_delete_schedule_sends_delete():
     _client_with_mock_transport(handler).delete_schedule(3)
 
     assert seen == [("DELETE", "/__api__/schedules/3")]
+
+
+def _conflict_handler(tags_response: httpx.Response, seen: list[tuple[str, str]]):
+    state = {"posts": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path))
+        path = request.url.path
+        if request.method == "POST" and path == "/__api__/v1/content":
+            state["posts"] += 1
+            if state["posts"] == 1:
+                return httpx.Response(409, json={"code": 0, "error": "name taken"})
+            return httpx.Response(200, json={"guid": "new-guid", "name": "vip-x"})
+        if request.method == "GET" and path == "/__api__/v1/content":
+            return httpx.Response(200, json=[{"guid": "old-guid", "name": "vip-x"}])
+        if request.method == "GET" and path == "/__api__/v1/content/old-guid/tags":
+            return tags_response
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        if path == "/__api__/v1/tags":
+            return httpx.Response(200, json=[{"id": "7", "name": "_vip_test"}])
+        return httpx.Response(200, json={})
+
+    return handler
+
+
+def test_create_content_replaces_a_conflicting_item_that_vip_tagged():
+    seen: list[tuple[str, str]] = []
+    tags = httpx.Response(200, json=[{"id": "7", "name": "_vip_test"}])
+    content = _client_with_mock_transport(_conflict_handler(tags, seen)).create_content("vip-x")
+
+    assert content["guid"] == "new-guid"
+    assert ("DELETE", "/__api__/v1/content/old-guid") in seen
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        httpx.Response(200, json=[{"id": "9", "name": "finance"}]),
+        httpx.Response(200, json=[]),
+        httpx.Response(500, json={"error": "boom"}),
+    ],
+    ids=["other-tag", "no-tags", "tag-lookup-fails"],
+)
+def test_create_content_never_deletes_a_conflicting_item_without_the_vip_tag(tags):
+    from vip.clients.connect import ContentNameConflictError
+
+    seen: list[tuple[str, str]] = []
+    client = _client_with_mock_transport(_conflict_handler(tags, seen))
+
+    with pytest.raises(ContentNameConflictError, match="not tagged"):
+        client.create_content("vip-x")
+    assert not [call for call in seen if call[0] == "DELETE"]

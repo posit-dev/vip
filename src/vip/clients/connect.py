@@ -23,6 +23,11 @@ from vip.timeouts import scaled
 
 _VIP_CONTENT_TAG = "_vip_test"
 
+
+class ContentNameConflictError(RuntimeError):
+    """A content name VIP wants is taken by an item VIP did not create."""
+
+
 # Longest server-side hold Connect allows for GET /v1/tasks/{id}?wait=N.
 _MAX_TASK_WAIT = 20
 
@@ -131,15 +136,22 @@ class ConnectClient(BaseClient):
     def create_content(self, name: str, **kwargs: Any) -> dict[str, Any]:
         """Create a new content item tagged for VIP cleanup.
 
-        If content with the same name already exists (409 Conflict), the
-        existing item is deleted and creation is retried.
+        If content with the same name already exists (409 Conflict) and that
+        item carries VIP's cleanup tag, it is a leftover from an earlier VIP
+        run: it is deleted and creation is retried. An item without the tag
+        is never deleted; ContentNameConflictError is raised instead.
         """
         payload: dict[str, Any] = {"name": name, **kwargs}
         resp = self._client.post("/v1/content", json=payload)
         if resp.status_code == 409:
-            # Content with this name already exists — clean it up and retry.
             existing = self._find_content_by_name(name)
             if existing:
+                if not self._has_vip_tag(existing["guid"]):
+                    raise ContentNameConflictError(
+                        f"Content named {name!r} already exists on Connect and is not "
+                        f"tagged {_VIP_CONTENT_TAG!r}, so VIP will not delete it. "
+                        "Rename or remove it, or run VIP with a different content name."
+                    )
                 self.delete_content(existing["guid"])
             resp = self._client.post("/v1/content", json=payload)
         resp.raise_for_status()
@@ -155,6 +167,17 @@ class ConnectClient(BaseClient):
             items = resp.json()
             return items[0] if items else None
         return None
+
+    def _has_vip_tag(self, guid: str) -> bool:
+        """Return True only when content *guid* is confirmed to carry VIP's cleanup tag."""
+        try:
+            resp = self._client.get(f"/v1/content/{guid}/tags")
+            resp.raise_for_status()
+            return any(tag.get("name") == _VIP_CONTENT_TAG for tag in resp.json())
+        except Exception:  # noqa: BLE001
+            # Tolerated: if the tags cannot be read, treat the item as not VIP's,
+            # so create_content refuses to delete it rather than guessing.
+            return False
 
     def delete_content(self, guid: str) -> None:
         """Delete the content item identified by *guid*."""
