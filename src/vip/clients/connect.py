@@ -352,6 +352,111 @@ class ConnectClient(BaseClient):
         guids = [item.get("guid") for item in self.list_vip_content()]
         return self.cleanup_content(guids)
 
+    # -- OAuth integrations -------------------------------------------------
+
+    @staticmethod
+    def _raise_with_detail(resp: httpx.Response) -> None:
+        """Like ``raise_for_status``, but the error message carries Connect's error text."""
+        if resp.is_success:
+            return
+        try:
+            detail = str(resp.json().get("error", ""))
+        except ValueError:
+            detail = resp.text[:200]
+        raise httpx.HTTPStatusError(
+            f"{resp.status_code} for {resp.request.method} {resp.request.url.path}: {detail}",
+            request=resp.request,
+            response=resp,
+        )
+
+    def list_oauth_integrations(self) -> list[dict[str, Any]]:
+        """Return every OAuth integration visible to the client's API key.
+
+        Raises :class:`httpx.HTTPStatusError` when the server lacks the feature
+        (404, or 402 when the license tier does not include it).
+        """
+        resp = self._client.get("/v1/oauth/integrations")
+        self._raise_with_detail(resp)
+        return resp.json()
+
+    def create_oauth_integration(
+        self, name: str, config: dict[str, Any], *, template: str = "custom", description: str = ""
+    ) -> dict[str, Any]:
+        """Create an OAuth integration from *template*; needs an administrator key."""
+        payload = {"name": name, "description": description, "template": template, "config": config}
+        resp = self._client.post("/v1/oauth/integrations", json=payload)
+        self._raise_with_detail(resp)
+        return resp.json()
+
+    def delete_oauth_integration(self, guid: str) -> None:
+        """Delete an OAuth integration; an integration that is already gone is not an error."""
+        resp = self._client.delete(f"/v1/oauth/integrations/{guid}")
+        if resp.status_code != 404:
+            self._raise_with_detail(resp)
+
+    def verify_oauth_integration(self, guid: str) -> dict[str, Any]:
+        """Ask Connect to simulate a credential exchange for the integration.
+
+        Returns ``{"status": <HTTP status>, "error": <message or "">}``. No token is
+        returned by the server. A 400 means the integration type does not support it.
+        """
+        resp = self._client.post(f"/v1/oauth/integrations/{guid}/verify")
+        error = ""
+        if resp.status_code >= 400:
+            try:
+                error = str(resp.json().get("error", ""))
+            except ValueError:
+                error = resp.text[:200]
+        return {"status": resp.status_code, "error": error}
+
+    def set_content_oauth_integrations(
+        self, content_guid: str, integration_guids: list[str]
+    ) -> None:
+        """Replace the OAuth integrations associated with a content item."""
+        body = [{"oauth_integration_guid": guid} for guid in integration_guids]
+        resp = self._client.put(
+            f"/v1/content/{content_guid}/oauth/integrations/associations", json=body
+        )
+        self._raise_with_detail(resp)
+
+    def set_content_environment(self, guid: str, variables: dict[str, str]) -> None:
+        """Set environment variables on a content item."""
+        body = [{"name": name, "value": value} for name, value in variables.items()]
+        resp = self._client.patch(f"/v1/content/{guid}/environment", json=body)
+        self._raise_with_detail(resp)
+
+    def cleanup_oauth_integrations(self, name_prefix: str, *, older_than_seconds: float) -> int:
+        """Delete stale OAuth integrations whose name starts with *name_prefix*.
+
+        Only integrations created more than *older_than_seconds* ago are removed, so a
+        run that is still using a younger one is left alone. An integration without a
+        parseable ``created_time`` is never deleted. Never raises: this is a best-effort
+        sweep for integrations a killed run left behind. Returns the number deleted.
+        """
+        deleted = 0
+        try:
+            integrations = self.list_oauth_integrations()
+        except httpx.HTTPError:
+            return 0
+        now = datetime.now(UTC)
+        for item in integrations:
+            if not str(item.get("name") or "").startswith(name_prefix):
+                continue
+            try:
+                created = datetime.fromisoformat(str(item["created_time"]))
+            except (KeyError, ValueError):
+                continue
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=UTC)
+            if (now - created).total_seconds() < older_than_seconds:
+                continue
+            try:
+                self.delete_oauth_integration(item["guid"])
+                deleted += 1
+            except httpx.HTTPError:
+                continue
+        return deleted
+
     # -- Variants and schedules ---------------------------------------------
     #
     # Connect's public v1 API can only read schedule history. Creating and
