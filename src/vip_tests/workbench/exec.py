@@ -1222,7 +1222,7 @@ def _visible_terminal_input(page: Page):
     return page.locator(f"{VSCodeSession.TERMINAL_INPUT}:visible").last
 
 
-def _ensure_terminal_open(page: Page, timeout: int = 30_000) -> None:
+def _ensure_terminal_open(page: Page, timeout: int = 30_000) -> bool:
     """Make the IDE's integrated terminal input visible before use.
 
     A freshly launched session does not start on the terminal: in RStudio the
@@ -1231,9 +1231,12 @@ def _ensure_terminal_open(page: Page, timeout: int = 30_000) -> None:
     until one is created. ``terminal_run`` therefore cannot assume
     ``.xterm-helper-textarea`` is already present. This helper is idempotent —
     it returns immediately when a terminal input is already visible.
+
+    Returns True when this call opened the terminal, so the caller can let a freshly
+    started shell finish initializing before typing into it.
     """
     if page.locator(f"{VSCodeSession.TERMINAL_INPUT}:visible").count() > 0:
-        return
+        return False
 
     if page.locator(RStudioSession.CONTAINER).count() > 0:
         # RStudio: activate the Terminal tab in the console pane. Tab ids follow
@@ -1247,6 +1250,7 @@ def _ensure_terminal_open(page: Page, timeout: int = 30_000) -> None:
         # VS Code / Positron: open the integrated terminal (creates one if none).
         page.keyboard.press("Control+`")
     expect(_visible_terminal_input(page)).to_be_visible(timeout=timeout)
+    return True
 
 
 def _terminal_input_focused(page: Page) -> bool:
@@ -1291,6 +1295,9 @@ def _focus_terminal(page: Page, timeout: int = 30_000) -> None:
         "keyboard focus."
     )
 
+
+# Milliseconds to let a terminal created by terminal_run start its shell before the first line.
+_NEW_TERMINAL_SETTLE_MS = 3_000
 
 # How long a VS Code terminal command has to create its capture file before terminal_run
 # reports it as not delivered. The redirect creates the file the moment the shell starts the
@@ -1464,8 +1471,12 @@ def terminal_run(
 
     ide = _detect_ide(page)
 
-    _ensure_terminal_open(page, timeout=timeout)
+    opened = _ensure_terminal_open(page, timeout=timeout)
     if ide in ("vscode", "positron"):
+        if opened:
+            # A just-created terminal's shell is still loading its profile; a line typed
+            # before it reads input can be dropped, which shows up as a command that never ran.
+            page.wait_for_timeout(_NEW_TERMINAL_SETTLE_MS)
         _focus_terminal(page, timeout=timeout)
     terminal_input = _visible_terminal_input(page)
     # _deliver_terminal_line focuses rather than clicks: the xterm textarea only
@@ -1488,7 +1499,17 @@ def terminal_run(
     readback_successes = 0
 
     if ide == "vscode":
-        _confirm_vscode_delivery(page, tmpfile)
+        try:
+            _confirm_vscode_delivery(page, tmpfile)
+        except ExecError:
+            # The capture file is created the moment the shell starts the command, so its
+            # absence proves the line never ran. Clear whatever was typed and send it once more;
+            # a second miss is reported as not delivered.
+            _focus_terminal(page, timeout=timeout)
+            terminal_input.press("Control+C")
+            _deliver_terminal_line(page, terminal_input, shell_cmd)
+            terminal_input.press("Enter")
+            _confirm_vscode_delivery(page, tmpfile)
         # VS Code: poll the one-line sentinel file (donefile) in the Monaco
         # editor. It is a single line, so Monaco's viewport virtualization
         # cannot hide it (the failure mode when polling the full, possibly long,

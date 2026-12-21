@@ -1821,3 +1821,42 @@ class TestConsoleProbeTimeouts:
         note = exec_mod._console_submit_diagnostics(page, "1 + 1")
         assert "rBusy=True" in note
         assert "outputLen" not in note
+
+
+class TestVscodeDeliveryRetry:
+    def _setup(self, monkeypatch, confirms):
+        monkeypatch.setattr(exec_mod, "_detect_ide", lambda p: "vscode")
+        monkeypatch.setattr(exec_mod, "_ensure_terminal_open", lambda p, timeout=30_000: False)
+        monkeypatch.setattr(exec_mod, "_focus_terminal", lambda p, timeout=30_000, **kw: None)
+        monkeypatch.setattr(exec_mod.uuid, "uuid4", _FixedUUID)
+        delivered = []
+        monkeypatch.setattr(
+            exec_mod, "_deliver_terminal_line", lambda p, ti, line: delivered.append(line)
+        )
+        outcomes = iter(confirms)
+
+        def confirm(page, tmpfile, window_s=0):
+            if next(outcomes) == "miss":
+                raise exec_mod.ExecError("not delivered")
+
+        monkeypatch.setattr(exec_mod, "_confirm_vscode_delivery", confirm)
+        monkeypatch.setattr(exec_mod, "_open_file_in_vscode_editor", lambda *a, **k: None)
+        monkeypatch.setattr(
+            exec_mod, "_read_vscode_editor_text", lambda *a, **k: "VIP_DONE_deadbeef:0"
+        )
+        monkeypatch.setattr(exec_mod, "_close_active_editor", lambda *a, **k: None)
+        return delivered
+
+    def test_a_missed_first_delivery_is_retyped_once_after_clearing_the_line(self, monkeypatch):
+        delivered = self._setup(monkeypatch, ["miss", "ok"])
+        page = MagicMock()
+        exec_mod.terminal_run(page, "echo hi", timeout=1_000)
+        assert len(delivered) == 2
+        pressed = [c.args[0] for c in page.locator.return_value.last.press.call_args_list]
+        assert "Control+C" in pressed
+
+    def test_two_misses_raise_not_delivered(self, monkeypatch):
+        delivered = self._setup(monkeypatch, ["miss", "miss"])
+        with pytest.raises(exec_mod.ExecError, match="not delivered"):
+            exec_mod.terminal_run(MagicMock(), "echo hi", timeout=1_000)
+        assert len(delivered) == 2
