@@ -83,8 +83,11 @@ openssl ca -batch -config ca.cnf -cert ca.crt -keyfile ca.key \
   -startdate "${start}" -enddate "${end}" -notext 2> /dev/null
 
 if [ "${http_mode}" = redirect ]; then
-  # shellcheck disable=SC2016 # $host is an nginx variable, not shell
-  http_block='return 301 https://$host$request_uri;'
+  # \$host and \$request_uri are nginx variables. nginx's $host carries no
+  # port, so a non-default HTTPS port is added to the redirect target.
+  redirect_port=""
+  [ "${https_port}" = 443 ] || redirect_port=":${https_port}"
+  http_block="return 301 https://\$host${redirect_port}\$request_uri;"
 else
   http_block='proxy_pass http://vip_upstream;'
 fi

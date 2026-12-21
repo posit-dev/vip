@@ -516,15 +516,16 @@ jobs:
                   print(f"loaded: HTTP {response.status}")
                   sys.exit(0 if response.ok else 1)
               except Error as exc:
-                  print(f"refused: {str(exc).splitlines()[0]}")
-                  sys.exit(3)
+                  first = str(exc).splitlines()[0]
+                  print(f"failed: {first}")
+                  sys.exit(3 if "ERR_CERT_AUTHORITY_INVALID" in first else 4)
               finally:
                   browser.close()
           EOF
           status=0
           uv run --no-sync python browser-probe.py || status=$?
           if [ "${status}" -ne 3 ]; then
-            echo "::error title=Chromium trusted an unknown CA::Expected the untrusted certificate to be refused (exit 3), got ${status}."
+            echo "::error title=Chromium trusted an unknown CA::Expected net::ERR_CERT_AUTHORITY_INVALID (exit 3), got exit ${status}; any other error does not show the certificate was rejected."
             exit 1
           fi
           sudo apt-get install -y -qq --no-install-recommends libnss3-tools
