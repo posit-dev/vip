@@ -110,7 +110,7 @@ vip verify --connect-url https://connect.example.com -f "login and not saml"
 vip verify --connect-url https://connect.example.com --filter "not login"
 
 # Pass extra flags to pytest
-vip verify --connect-url https://connect.example.com -- -x --tb=long</code></pre> <h3>Test categories</h3> <div class="table-wrap"> <table> <thead> <tr> <th>Category</th> <th>Marker</th> <th>Description</th> </tr> </thead> <tbody> <tr> <td>Prerequisites</td> <td><code>prerequisites</code></td> <td>Server reachability, auth, admin onboarding</td> </tr> <tr> <td>Package Manager</td> <td><code>package-manager</code></td> <td>CRAN, PyPI, Bioconductor, and OpenVSX mirrors, repos, authenticated/private package access</td> </tr> <tr> <td>Connect</td> <td><code>connect</code></td> <td>Login, deploy, data sources, packages, email</td> </tr> <tr> <td>Workbench</td> <td><code>workbench</code></td> <td>Login, IDE launch, sessions, packages</td> </tr> <tr> <td>Cross-product</td> <td><code>cross_product</code></td> <td>SSL, monitoring, system resources</td> </tr> <tr> <td>Performance</td> <td><code>performance</code></td> <td>Load times, concurrency, resource usage (opt-in; use <code>--performance-tests</code>)</td> </tr> <tr> <td>Security</td> <td><code>security</code></td> <td>HTTPS, auth policy, secrets storage</td> </tr> </tbody> </table> </div> <h3 id="smoke">Smoke checks</h3> <p>
+vip verify --connect-url https://connect.example.com -- -x --tb=long</code></pre> <h3>Test categories</h3> <div class="table-wrap"> <table> <thead> <tr> <th>Category</th> <th>Marker</th> <th>Description</th> </tr> </thead> <tbody> <tr> <td>Prerequisites</td> <td><code>prerequisites</code></td> <td>Server reachability, auth, admin onboarding</td> </tr> <tr> <td>Package Manager</td> <td><code>package-manager</code></td> <td>CRAN, PyPI, Bioconductor, and OpenVSX mirrors, repos, authenticated/private package access</td> </tr> <tr> <td>Connect</td> <td><code>connect</code></td> <td>Login, deploy, data sources, OAuth integrations, packages, email</td> </tr> <tr> <td>Workbench</td> <td><code>workbench</code></td> <td>Login, IDE launch, sessions, packages</td> </tr> <tr> <td>Cross-product</td> <td><code>cross_product</code></td> <td>SSL, monitoring, system resources</td> </tr> <tr> <td>Performance</td> <td><code>performance</code></td> <td>Load times, concurrency, resource usage (opt-in; use <code>--performance-tests</code>)</td> </tr> <tr> <td>Security</td> <td><code>security</code></td> <td>HTTPS, auth policy, secrets storage</td> </tr> </tbody> </table> </div> <h3 id="smoke">Smoke checks</h3> <p>
 Pass <code>--smoke</code> to check only that each configured
             product is up. It runs each product's health check, the Package
             Manager homepage, and the Connect and Package Manager version checks
@@ -153,6 +153,28 @@ If no <code>--config</code> is specified and no URL flags are given,
 </p> <p>
 Each product section (Connect, Workbench, Package Manager) can be
             enabled or disabled individually. The template lists every setting.
+</p> <h3 id="oauth-integrations">OAuth integrations</h3> <p>
+List the OAuth integrations your Connect should provide under
+<code>[connect] oauth_integrations</code>. VIP checks that each one
+            exists, asks Connect to verify Service Account integrations, and
+            confirms that the authorization and token endpoints in each
+            integration's configuration answer. It needs an administrator API
+            key.
+</p> <p>
+To test the whole path, add a
+<code>[connect.oauth_token_exchange]</code> table that names an
+            OAuth app. VIP registers a temporary Viewer integration for it,
+            deploys a small app that asks Connect for the viewer's access token,
+            signs the test user in to the integration, and checks that a token
+            came back. Run it with <code>--interactive-auth</code> or
+<code>--headless-auth</code>, and set the app's client secret in
+<code>VIP_OAUTH_CLIENT_SECRET</code> (never in the file). The
+            integration and the app are deleted afterwards.
+</p> <p>
+Workbench keeps its integrations in configuration files and has no
+            API to list or verify them, so VIP reports a
+<code>[workbench] oauth_integrations</code> list as unproven rather
+            than passing it.
 </p> <p>
 Flags override the file for that run: product URLs and versions,
 <code>--idp</code>, <code>--provider</code>, <code>--insecure</code>,
