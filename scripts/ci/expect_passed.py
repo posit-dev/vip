@@ -20,9 +20,12 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
-def outcomes(report: Path) -> dict[str, str]:
-    """Map each test case in *report*, as ``classname::name``, to passed, skipped or failed."""
-    result: dict[str, str] = {}
+def outcomes(report: Path) -> list[tuple[str, str]]:
+    """List every test case in *report* as (``classname::name``, passed|skipped|failed).
+
+    One record per ``<testcase>``, so two entries sharing both attributes stay two records.
+    """
+    result: list[tuple[str, str]] = []
     for case in ET.parse(report).getroot().iter("testcase"):
         tags = {child.tag for child in case}
         if tags & {"failure", "error"}:
@@ -31,21 +34,21 @@ def outcomes(report: Path) -> dict[str, str]:
             outcome = "skipped"
         else:
             outcome = "passed"
-        result[f"{case.get('classname', '')}::{case.get('name', '')}"] = outcome
+        result.append((f"{case.get('classname', '')}::{case.get('name', '')}", outcome))
     return result
 
 
-def problems(found: dict[str, str], expected: list[str]) -> list[str]:
+def problems(found: list[tuple[str, str]], expected: list[str]) -> list[str]:
     """Every expected check that matched nothing or did not pass."""
     errors = []
     for name in expected:
         pattern = re.compile(rf"::{re.escape(name)}(\[|@|$)")
-        matches = {case: outcome for case, outcome in found.items() if pattern.search(case)}
+        matches = [(case, outcome) for case, outcome in found if pattern.search(case)]
         if not matches:
             errors.append(f"{name}: no test case matched, so nothing was checked")
         elif len(matches) > 1:
             errors.append(f"{name}: matched {len(matches)} test cases, expected exactly one")
-        for case, outcome in matches.items():
+        for case, outcome in matches:
             if outcome != "passed":
                 errors.append(f"{case}: {outcome}, expected it to pass")
     return errors

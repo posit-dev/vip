@@ -4,14 +4,14 @@
 # any outside account or secret.
 #
 #   git-server.sh up <workbench-container>   start the server, seed it, print KEY=value lines
-#   git-server.sh down [<workbench-container>]
-#                                            remove the server and its network; with the
-#                                            container, also undo what `up` did to it
+#   git-server.sh down <workbench-container>  remove the server and its network, and undo
+#                                            what `up` did to the container (the network
+#                                            cannot be removed while it is attached)
 #
 # `up` generates a self-signed certificate for $GIT_HOST, starts Gitea on a private
 # Docker network, joins the Workbench container to that network under that name,
-# adds the certificate to the Workbench container's trust store (`down` with the
-# container takes both back out), then creates a
+# adds the certificate to the Workbench container's trust store (`down` takes
+# both back out), then creates a
 # user, an access token and an empty repository. The output is, one per line:
 #   GIT_CLONE_URL=https://git.vip.test:3000/vip/vip-git-test.git
 #   GIT_TOKEN=<access token>
@@ -31,12 +31,14 @@ GIT_REPO="vip-git-test"
 
 up() {
   local workbench="${1:?usage: git-server.sh up <workbench-container>}"
-  local password token scratch
+  local password token scratch cleanup
 
   # A fresh mode-0700 directory, so no other host user can reach the private key
   # while it exists; it is deleted as soon as the files are inside the container.
   scratch=$(mktemp -d)
-  trap "rm -rf '${scratch}'" EXIT
+  # %q quotes the path for the shell that runs the trap, whatever TMPDIR contains.
+  printf -v cleanup 'rm -rf -- %q' "${scratch}"
+  trap "${cleanup}" EXIT
   # The certs directory is world-readable so Gitea's user can read the copy inside the
   # container; the mode-0700 parent is what keeps it private on the host.
   mkdir -m 755 "${scratch}/certs"
@@ -100,18 +102,19 @@ up() {
 }
 
 down() {
-  local workbench="${1:-}"
-  if [ -n "${workbench}" ]; then
-    docker exec "${workbench}" rm -f "/usr/local/share/ca-certificates/${NAME}.crt" > /dev/null 2>&1 || true
-    docker exec "${workbench}" update-ca-certificates --fresh > /dev/null 2>&1 || true
-    docker network disconnect -f "${NAME}" "${workbench}" > /dev/null 2>&1 || true
-  fi
+  local workbench="${1:?usage: git-server.sh down <workbench-container>}"
+  docker exec "${workbench}" rm -f "/usr/local/share/ca-certificates/${NAME}.crt" > /dev/null 2>&1 || true
+  docker exec "${workbench}" update-ca-certificates --fresh > /dev/null 2>&1 || true
+  docker network disconnect -f "${NAME}" "${workbench}" > /dev/null 2>&1 || true
   docker rm -f "${NAME}" > /dev/null 2>&1 || true
-  docker network rm "${NAME}" > /dev/null 2>&1 || true
+  if ! docker network rm "${NAME}" > /dev/null 2>&1 && docker network inspect "${NAME}" > /dev/null 2>&1; then
+    echo "could not remove the network ${NAME}; a container is still attached" >&2
+    return 1
+  fi
 }
 
 case "${1:-}" in
   up) shift; up "$@" ;;
   down) shift; down "$@" ;;
-  *) echo "usage: git-server.sh up <workbench-container> | down [<workbench-container>]" >&2; exit 2 ;;
+  *) echo "usage: git-server.sh up <workbench-container> | down <workbench-container>" >&2; exit 2 ;;
 esac
