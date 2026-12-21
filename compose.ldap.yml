@@ -11,8 +11,10 @@
 # from the directory.
 #
 # The directory sits on a private Compose network and serves plain LDAP, so unlike
-# compose.mock-idp.yml there are no certificates and no /etc/hosts entries; the
-# products are reached over HTTP on localhost.
+# compose.mock-idp.yml there are no certificates. The products are reached over HTTP
+# on published localhost ports; give them separate hostnames (`127.0.0.1
+# connect.vip.test workbench.vip.test` in /etc/hosts) when signing in to both from one
+# browser, since cookies are shared across ports of a single host.
 #
 # The test user's name and password are defined in docker/ldap/seed.ldif and must
 # stay in sync with VIP_TEST_USERNAME/VIP_TEST_PASSWORD below.

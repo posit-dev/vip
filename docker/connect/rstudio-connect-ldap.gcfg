@@ -5,7 +5,7 @@
 
 [Server]
 SenderEmail = vip@localhost
-Address = http://localhost:3939
+Address = http://connect.vip.test:3939
 
 [HTTP]
 Listen = :3939

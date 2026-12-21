@@ -123,6 +123,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # Connect and Workbench run on different hostnames, not different ports of
+      # localhost: cookies are shared across ports, so on one host the two
+      # products' sessions would overwrite each other in the browser.
+      - name: Add vip.test hostnames
+        run: |
+          echo "127.0.0.1 connect.vip.test workbench.vip.test" | sudo tee -a /etc/hosts
+
       # The ghcr.io/posit-dev images the Compose stack builds from are public, so
       # those pulls are anonymous -- no `docker login` and no `packages: read`.
       # Building apart from starting makes the base-image pull visible in the timings.
@@ -153,11 +160,11 @@ jobs:
 
           [connect]
           enabled = true
-          url = "http://localhost:3939"
+          url = "http://connect.vip.test:3939"
 
           [workbench]
           enabled = true
-          url = "http://localhost:8787"
+          url = "http://workbench.vip.test:8787"
 
           [package_manager]
           enabled = false
