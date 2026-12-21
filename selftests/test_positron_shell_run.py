@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 import time
 from unittest.mock import MagicMock
 
@@ -16,6 +17,7 @@ _RSCRIPT = shutil.which("Rscript")
 
 
 def _run_r(expr: str) -> None:
+    assert _RSCRIPT is not None
     subprocess.run(
         [_RSCRIPT, "-e", expr],
         check=True,
@@ -48,7 +50,10 @@ def test_launch_expression_widens_the_raw_string_delimiter_when_the_command_cont
     assert 'r"------(' in expr
 
 
-@pytest.mark.skipif(_RSCRIPT is None, reason="needs Rscript to evaluate the launch expression")
+@pytest.mark.skipif(
+    _RSCRIPT is None or sys.platform == "win32",
+    reason="needs Rscript and a POSIX bash to run the launched command",
+)
 class TestWithRealR:
     def test_a_quoted_command_runs_in_bash_in_the_background(self, tmp_path):
         out = tmp_path / "out.txt"

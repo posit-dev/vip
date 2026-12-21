@@ -123,18 +123,18 @@ def test_branch_and_commit_only_plan_and_push_runs_one_terminal_command(monkeypa
     cfg = _FakeGitCfg("https://git.example.com/vip/repo.git", "tok")
     state: dict = {"pending": []}
 
-    branch = git_ops._do_branch_commit(object(), ctx, cfg, "python")  # type: ignore[arg-type]
+    branch = git_ops._do_branch_commit(object(), ctx, cfg, "python")
     assert calls == []
     assert ctx["branch"] == branch
 
-    git_ops._do_push(object(), ctx, cfg, "python", state)  # type: ignore[arg-type]
+    git_ops._do_push(object(), ctx, cfg, "python", state)
     assert len(calls) == 1
     assert calls[0][1] == git_ops._TIMEOUT_GIT_NETWORK
     assert state["pending"] == [
         ("https://x-token-auth:tok@git.example.com:443/vip/repo.git".replace(":443", ""), branch)
     ]
 
-    git_ops._delete_remote_branch(object(), ctx, cfg, "python", state)  # type: ignore[arg-type]
+    git_ops._delete_remote_branch(object(), ctx, cfg, "python", state)
     assert len(calls) == 1
     assert state["pending"] == []
 
@@ -146,7 +146,7 @@ def test_a_failed_stage_names_the_stage_and_hides_the_token(monkeypatch):
     ctx = {"clone_dir": "/tmp/x/repo", "branch": "vip-1", "stamp": 1}
     cfg = _FakeGitCfg("https://h/r.git", "sekret")
     with pytest.raises(AssertionError) as exc:
-        git_ops._do_push(object(), ctx, cfg, "r", {"pending": []})  # type: ignore[arg-type]
+        git_ops._do_push(object(), ctx, cfg, "r", {"pending": []})
     assert "stage 'push' exited with status 128" in str(exc.value)
     assert "sekret" not in str(exc.value)
 
@@ -304,5 +304,5 @@ def test_the_positron_push_runs_through_the_r_console_and_other_ides_use_the_ter
     cfg = _FakeGitCfg("https://git.example.com/vip/repo.git", "tok")
     for ide in ("Positron", "RStudio", "VS Code"):
         ctx = {"clone_dir": "/tmp/x/repo", "branch": "vip-1", "stamp": 1, "ide": ide}
-        git_ops._do_push(object(), ctx, cfg, "r", {"pending": []})  # type: ignore[arg-type]
+        git_ops._do_push(object(), ctx, cfg, "r", {"pending": []})
     assert seen == ["r-console", "terminal", "terminal"]
