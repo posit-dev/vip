@@ -249,11 +249,20 @@ class TestHelpers:
         assert "urllib.parse.urlencode" in app
 
     def test_content_environment_carries_no_api_key(self):
-        env = content_environment(server="https://c", integration_guid="g", insecure=True)
+        env = content_environment(
+            server="https://c",
+            integration_guid="g",
+            connect_api_integration_guid="a",
+            insecure=True,
+        )
         assert env["VIP_INSECURE"] == "1"
         assert not any("KEY" in name for name in env)
+        assert env["VIP_CONNECT_API_INTEGRATION_GUID"] == "a"
         assert "VIP_INSECURE" not in content_environment(
-            server="https://c", integration_guid="g", insecure=False
+            server="https://c",
+            integration_guid="g",
+            connect_api_integration_guid="a",
+            insecure=False,
         )
 
     def test_exchange_app_refuses_redirects(self):
