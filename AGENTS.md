@@ -90,7 +90,7 @@ When a run has failures, VIP also writes `failures.json` next to `results.json`:
 per-failure record (`test`, `scenario`, `feature`, `error_summary`) for whoever -- human or agent
 -- is triaging the run without re-running it.
 
-`scripts/generate-test-catalog.py` and `scripts/generate-feature-matrix.py` parse all 46 feature
+`scripts/generate-test-catalog.py` and `scripts/generate-feature-matrix.py` parse all 47 feature
 files under `src/vip_tests/` into the JSON the VIP website's test-catalog and feature-matrix pages
 render. Generate both with `just website-data`:
 

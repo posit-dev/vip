@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import tarfile
+import uuid
 
 import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -67,6 +68,15 @@ def assert_not_authenticated(page) -> None:
     assert page.locator(LoginPage.FORM).is_visible(), (
         f"The login form is gone at {page.url} but no account menu appeared"
     )
+
+
+def unique_content_name(prefix: str) -> str:
+    """Return *prefix* plus a random suffix, so creating it never collides with other content.
+
+    ``ConnectClient.create_content`` deletes an existing item of the same name on a 409,
+    so a fixed name could delete customer content or another run's item.
+    """
+    return f"{prefix}-{uuid.uuid4().hex[:8]}"
 
 
 def _make_tar_gz(files: dict[str, str]) -> bytes:
