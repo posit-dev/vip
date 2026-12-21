@@ -76,10 +76,12 @@ Fast confidence check — skip the detailed/long-running checks:
 vip verify --config vip.toml --basic
 ```
 
-Smoke check: is each product up? Add `--no-auth` when you only have the URLs:
+Smoke check: is each product up? No login is needed. If `vip.toml` sets a
+Connect version, set `VIP_CONNECT_API_KEY` for the version check, or add
+`--no-auth` to skip it:
 
 ```bash
-vip verify --config vip.toml --smoke --no-auth
+vip verify --config vip.toml --smoke
 ```
 
 ### Credentials on disk

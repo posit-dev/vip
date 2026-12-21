@@ -719,22 +719,126 @@ class TestSmokeFlag:
         cmd = _capture_cmd(_make_args(config=str(cfg), smoke=True, basic=True))
         assert _marker_expr(cmd) == "(smoke) and not slow"
 
-    @pytest.mark.parametrize("url_arg", ["connect_url", "workbench_url"])
-    def test_smoke_with_only_a_url_needs_no_auth(self, tmp_path, monkeypatch, url_arg):
-        """A URL-only smoke run still needs credentials; --no-auth is the way out."""
-        from vip.errors import ConfigError
-
+    @staticmethod
+    def _without_credentials(tmp_path, monkeypatch) -> None:
         monkeypatch.chdir(tmp_path)
         monkeypatch.delenv("VIP_CONFIG", raising=False)
         monkeypatch.delenv("VIP_TEST_USERNAME", raising=False)
         monkeypatch.delenv("VIP_TEST_PASSWORD", raising=False)
         monkeypatch.delenv("VIP_CONNECT_API_KEY", raising=False)
-        url = {url_arg: "https://product.example.com"}
+
+    @pytest.mark.parametrize("url_arg", ["connect_url", "workbench_url"])
+    def test_smoke_with_only_a_url_needs_no_credentials(self, tmp_path, monkeypatch, url_arg):
+        """No smoke check logs in, so a URL-only smoke run needs no credentials."""
+        self._without_credentials(tmp_path, monkeypatch)
+        cmd = _capture_cmd(_make_args(smoke=True, **{url_arg: "https://product.example.com"}))
+        assert _marker_expr(cmd) == "smoke"
+
+    def test_smoke_connect_version_check_needs_api_key(self, tmp_path, monkeypatch):
+        """The Connect version check needs an API key, so --smoke asks for one up front."""
+        from vip.errors import ConfigError
+
+        self._without_credentials(tmp_path, monkeypatch)
+        monkeypatch.setenv("VIP_TEST_USERNAME", "user")
+        monkeypatch.setenv("VIP_TEST_PASSWORD", "pass")
+        args = _make_args(
+            smoke=True, connect_url="https://connect.example.com", connect_version="2026.10.0"
+        )
         with pytest.raises(ConfigError) as exc_info:
-            _capture_cmd(_make_args(smoke=True, **url))
+            _capture_cmd(args)
+        assert "VIP_CONNECT_API_KEY" in str(exc_info.value)
         assert "--no-auth" in str(exc_info.value)
 
-        cmd = _capture_cmd(_make_args(smoke=True, no_auth=True, **url))
+    def test_smoke_connect_version_check_runs_with_only_an_api_key(self, tmp_path, monkeypatch):
+        """An API key without a username and password is enough for the smoke set."""
+        self._without_credentials(tmp_path, monkeypatch)
+        monkeypatch.setenv("VIP_CONNECT_API_KEY", "key")
+        args = _make_args(
+            smoke=True, connect_url="https://connect.example.com", connect_version="2026.10.0"
+        )
+        assert _marker_expr(_capture_cmd(args)) == "smoke"
+
+    def test_smoke_with_an_idp_and_extension_skips_the_api_key_check(self, tmp_path, monkeypatch):
+        """An extension can register client auth for the IdP, which replaces the API key."""
+        self._without_credentials(tmp_path, monkeypatch)
+        args = _make_args(
+            smoke=True,
+            idp="snowflake",
+            extensions=[str(tmp_path)],
+            connect_url="https://connect.example.com",
+            connect_version="2026.10.0",
+        )
+        assert _marker_expr(_capture_cmd(args)) == "smoke"
+
+    def test_smoke_with_an_idp_and_config_extension_skips_the_api_key_check(
+        self, tmp_path, monkeypatch
+    ):
+        """An extension listed in [general] extension_dirs counts as loaded, like --extensions."""
+        self._without_credentials(tmp_path, monkeypatch)
+        cfg = tmp_path / "vip.toml"
+        cfg.write_text(
+            f'[general]\nextension_dirs = ["{tmp_path.as_posix()}"]\n\n'
+            '[auth]\nidp = "snowflake"\n\n'
+            '[connect]\nurl = "https://connect.example.com"\nversion = "2026.10.0"\n',
+            encoding="utf-8",
+        )
+        assert _marker_expr(_capture_cmd(_make_args(config=str(cfg), smoke=True))) == "smoke"
+
+    def test_smoke_with_an_idp_and_no_extension_needs_api_key(self, tmp_path, monkeypatch):
+        """A built-in IdP only drives the browser login, so it cannot replace the API key."""
+        from vip.errors import ConfigError
+
+        self._without_credentials(tmp_path, monkeypatch)
+        args = _make_args(
+            smoke=True,
+            idp="okta",
+            connect_url="https://connect.example.com",
+            connect_version="2026.10.0",
+        )
+        with pytest.raises(ConfigError) as exc_info:
+            _capture_cmd(args)
+        assert "VIP_CONNECT_API_KEY" in str(exc_info.value)
+
+    @pytest.mark.parametrize("categories", ["prerequisites", "not workbench"])
+    def test_smoke_category_that_runs_the_version_check_needs_api_key(
+        self, tmp_path, monkeypatch, categories
+    ):
+        """A category without a ``connect`` token can still select the Connect version check."""
+        from vip.errors import ConfigError
+
+        self._without_credentials(tmp_path, monkeypatch)
+        args = _make_args(
+            smoke=True,
+            categories=categories,
+            connect_url="https://connect.example.com",
+            connect_version="2026.10.0",
+        )
+        with pytest.raises(ConfigError) as exc_info:
+            _capture_cmd(args)
+        assert "VIP_CONNECT_API_KEY" in str(exc_info.value)
+
+    def test_smoke_other_category_skips_the_api_key_check(self, tmp_path, monkeypatch):
+        """--smoke --categories workbench never runs the Connect version check."""
+        self._without_credentials(tmp_path, monkeypatch)
+        args = _make_args(
+            smoke=True,
+            categories="workbench",
+            connect_url="https://connect.example.com",
+            connect_version="2026.10.0",
+            workbench_url="https://workbench.example.com",
+        )
+        assert "smoke" in _marker_expr(_capture_cmd(args))
+
+    def test_smoke_no_auth_skips_the_api_key_check(self, tmp_path, monkeypatch):
+        """--no-auth drops the Connect version check, so it needs no API key."""
+        self._without_credentials(tmp_path, monkeypatch)
+        args = _make_args(
+            smoke=True,
+            no_auth=True,
+            connect_url="https://connect.example.com",
+            connect_version="2026.10.0",
+        )
+        cmd = _capture_cmd(args)
         assert "--no-auth" in cmd
         assert _marker_expr(cmd) == "smoke"
 

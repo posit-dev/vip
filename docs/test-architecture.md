@@ -82,7 +82,7 @@ Every scenario that needs a product **must** carry a tag for it. Only tags desel
 
 A test *of* a product takes its product marker (`@connect`, `@workbench`, or `@package_manager`), usually on the Feature. That marker also adds the scenario to the product's `--categories` selection and marks it as needing credentials, so `--no-auth` drops it and `--api-auth` drops it unless it also has `@api_auth`.
 
-A scenario that needs a product but isn't a test *of* that product (a TLS probe in `security/`, a load test in `performance/`) takes `@requires_connect`, `@requires_workbench`, or `@requires_package_manager` instead. These deselect the same way, but they don't add the scenario to that product's `--categories` selection and they don't mark it as needing credentials, so `--no-auth` and `--api-auth` both keep it. A scenario that needs credentials as well, such as one that deploys content, takes the product marker. When a Scenario Outline's `Examples` rows cover several products, give each product its own tagged `Examples:` block.
+A scenario that needs a product but isn't a test *of* that product (a TLS probe in `security/`, a load test in `performance/`) takes `@requires_connect`, `@requires_workbench`, or `@requires_package_manager` instead. These deselect the same way, but they don't mark the scenario as needing credentials, so `--no-auth` and `--api-auth` both keep it. They add the scenario to that product's `--categories` selection only under `--smoke`, so `--smoke --categories connect` keeps the Connect health and version checks under `prerequisites/`. A scenario that needs only an API key can add `@api_auth`, which `--no-auth` drops. A scenario that needs credentials as well, such as one that deploys content, takes the product marker. When a Scenario Outline's `Examples` rows cover several products, give each product its own tagged `Examples:` block.
 
 A `Given Connect is configured in vip.toml` step does not deselect on its own, including in a `Background:`. `selftests/test_requires_tags.py` fails if a feature file under `src/vip_tests` has one without a matching tag, and the plugin warns at collection time about any scenario, extensions included, whose product Given step has no matching tag.
 
@@ -326,16 +326,24 @@ packages, content or other seeded state. Today the smoke set is:
 `vip verify --smoke --categories package-manager` selects only Package Manager
 smoke scenarios, including its health and version checks. It can also compose with `--basic`.
 
-`--smoke` still checks for credentials when Connect or Workbench is configured.
-To smoke-test a deployment with only its URL, add `--no-auth`:
+No smoke scenario logs in, so a smoke run needs no username or password, and a
+URL is enough:
 
 ```bash
-vip verify --connect-url https://connect.example.com --smoke --no-auth
+vip verify --connect-url https://connect.example.com --smoke
 ```
 
-`--no-auth` drops every scenario that needs a login or an API key. In the smoke
-set that is only the Connect version check, because Connect does not return its
-version to anonymous callers.
+The Connect version check needs an API key, because Connect does not return its
+version to anonymous callers. When `vip.toml` sets a Connect version, `--smoke`
+stops before running pytest unless `VIP_CONNECT_API_KEY` is set. It also skips
+this check when `[auth] idp` is set and an extension is loaded, through
+`--extensions` or `[general] extension_dirs`,
+because an extension can register client auth for the IdP in place of the key.
+The check applies whenever `--categories` may select the Connect version check,
+including `prerequisites` and expressions with `not`.
+Set the key, or add `--no-auth`, which drops that check. `--no-auth` drops
+scenarios tagged `@connect`, `@workbench` or `@api_auth`, and in the smoke set
+that is only the Connect version check.
 
 The smoke set is separate from `--basic` on purpose: `--basic` removes only
 `@slow` scenarios, while `--smoke` is an explicit positive selection. Do not tag
