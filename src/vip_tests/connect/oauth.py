@@ -182,16 +182,8 @@ def missing_integrations(expected: list[str], integrations: list[dict[str, Any]]
     A name under VIP's own prefix also matches the run-specific names VIP registers
     (``<name>-<suffix>``); any other name must match exactly.
     """
-    present = {item.get("name") for item in integrations if item.get("name")}
-
-    def found(name: str) -> bool:
-        if name in present:
-            return True
-        return name.startswith(INTEGRATION_NAME_PREFIX) and any(
-            p.startswith(name + "-") for p in present
-        )
-
-    return [name for name in expected if not found(name)]
+    present = [str(item["name"]) for item in integrations if item.get("name")]
+    return [name for name in expected if not any(_satisfies(p, [name]) for p in present)]
 
 
 def matching_integrations(
