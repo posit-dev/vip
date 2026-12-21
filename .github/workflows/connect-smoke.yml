@@ -105,8 +105,8 @@ jobs:
       || github.event_name == 'workflow_dispatch'
     name: Smoke test against Connect ${{ matrix.connect-version }}
     runs-on: ubuntu-latest
-    # Measured ~3.8 min median.
-    timeout-minutes: 10
+    # Gate measured ~3.8 min median; the full tier adds a scheduled-render wait of up to 3 min.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -248,7 +248,9 @@ jobs:
       #   full — schedule/dispatch. Adds the cross-product suite, which needs the
       #          [package_manager] URL written by the config step above and so
       #          reaches out to public PPM. Kept off the gate deliberately; a PPM
-      #          outage should page the nightly, not block every merge.
+      #          outage should page the nightly, not block every merge. It also
+      #          adds the scheduled-content scenario, which waits up to three
+      #          minutes for Connect to render a one-minute schedule.
       - name: Run Connect smoke tests
         run: |
           files="
@@ -271,6 +273,7 @@ jobs:
             echo "::notice::Including the cross-product suite; this tier depends on public PPM."
             files="${files}
               src/vip_tests/cross_product/test_integration.py
+              src/vip_tests/connect/test_scheduled_content.py
             "
           fi
           # shellcheck disable=SC2086 # word splitting is how the file list is passed

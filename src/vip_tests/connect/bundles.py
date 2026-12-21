@@ -64,6 +64,31 @@ def _latest_version(versions: list[str]) -> str:
     return max(versions, key=key)
 
 
+def build_quarto_bundle_files(quarto_versions: list[str], r_versions: list[str]) -> dict[str, str]:
+    """Return the minimal static Quarto document as ``{filename: content}``.
+
+    Uses the markdown engine, so Connect renders it without restoring any R or
+    Python packages.  Callers must skip when *quarto_versions* is empty.  *r_versions*
+    may be empty; the manifest then carries no ``platform``.
+    """
+    manifest: dict = {
+        "version": 1,
+        "metadata": {
+            "appmode": "quarto-static",
+            "primary_document": "index.qmd",
+            "content_category": "",
+            "has_parameters": False,
+        },
+        "quarto": {"version": quarto_versions[0], "engines": ["markdown"]},
+    }
+    if r_versions:
+        manifest["platform"] = _latest_version(r_versions)
+    return {
+        "index.qmd": "---\ntitle: VIP Test\n---\n\nHello from VIP.\n",
+        "manifest.json": json.dumps(manifest),
+    }
+
+
 def build_shiny_bundle_files(r_versions: list[str]) -> dict[str, str]:
     """Return the R Shiny bundle as ``{filename: content}``.
 

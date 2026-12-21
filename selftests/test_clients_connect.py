@@ -359,3 +359,74 @@ def test_send_test_email_raises_on_connect_error():
     with pytest.raises(httpx.HTTPStatusError) as excinfo:
         _client_with_mock_transport(handler).send_test_email()
     assert excinfo.value.response.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# variants and schedules
+# ---------------------------------------------------------------------------
+
+
+def test_list_variants_and_renderings_return_the_json_lists():
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(200, json=[{"id": 7, "is_default": True}])
+
+    cc = _client_with_mock_transport(handler)
+
+    assert cc.list_variants("guid-1") == [{"id": 7, "is_default": True}]
+    assert cc.list_renderings(7) == [{"id": 7, "is_default": True}]
+    assert seen == ["/__api__/applications/guid-1/variants", "/__api__/variants/7/renderings"]
+
+
+def test_create_schedule_posts_a_utc_minute_schedule():
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert (request.method, request.url.path) == ("POST", "/__api__/schedules")
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": 3})
+
+    start = datetime(2026, 12, 21, 9, 30, 15, tzinfo=timezone(timedelta(hours=2)))
+    result = _client_with_mock_transport(handler).create_schedule(
+        "12", "34", every_minutes=1, start_time=start
+    )
+
+    assert result == {"id": 3}
+    assert bodies == [
+        {
+            "app_id": 12,
+            "variant_id": 34,
+            "type": "minute",
+            "schedule": '{"N": 1}',
+            "timezone": "UTC",
+            "start_time": "2026-12-21T07:30:15Z",
+            "activate": True,
+            "email": False,
+        }
+    ]
+
+
+def test_create_schedule_raises_on_forbidden():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"code": 0, "error": "no", "payload": None})
+
+    with pytest.raises(httpx.HTTPStatusError) as excinfo:
+        _client_with_mock_transport(handler).create_schedule(1, 2)
+    assert excinfo.value.response.status_code == 403
+
+
+def test_delete_schedule_sends_delete():
+    seen: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path))
+        return httpx.Response(204)
+
+    _client_with_mock_transport(handler).delete_schedule(3)
+
+    assert seen == [("DELETE", "/__api__/schedules/3")]

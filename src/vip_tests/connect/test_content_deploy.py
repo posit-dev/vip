@@ -17,7 +17,11 @@ from pytest_bdd import scenario, then, when
 
 from vip import attest
 from vip.output import info
-from vip_tests.connect.bundles import _latest_version, build_shiny_bundle_files
+from vip_tests.connect.bundles import (
+    _latest_version,
+    build_quarto_bundle_files,
+    build_shiny_bundle_files,
+)
 from vip_tests.connect.conftest import _make_tar_gz
 
 _GIT_REPO_URL = "https://github.com/posit-dev/connect-extensions"
@@ -200,26 +204,7 @@ def _get_bundle(name: str, connect_client) -> dict[str, str]:
         quarto_versions = connect_client.quarto_versions()
         if not quarto_versions:
             attest.not_applicable("No Quarto installations available on Connect")
-        r_versions = connect_client.r_versions()
-        manifest = {
-            "version": 1,
-            "metadata": {
-                "appmode": "quarto-static",
-                "primary_document": "index.qmd",
-                "content_category": "",
-                "has_parameters": False,
-            },
-            "quarto": {
-                "version": quarto_versions[0],
-                "engines": ["markdown"],
-            },
-        }
-        if r_versions:
-            manifest["platform"] = _latest_version(r_versions)
-        return {
-            "index.qmd": "---\ntitle: VIP Test\n---\n\nHello from VIP.\n",
-            "manifest.json": json.dumps(manifest),
-        }
+        return build_quarto_bundle_files(quarto_versions, connect_client.r_versions())
 
     if name == "vip-shiny-test":
         r_versions = connect_client.r_versions()

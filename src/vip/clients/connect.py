@@ -6,8 +6,10 @@ avoid tight coupling to a particular release of the Connect client library.
 
 from __future__ import annotations
 
+import json
 import math
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -326,6 +328,60 @@ class ConnectClient(BaseClient):
         """
         guids = [item.get("guid") for item in self.list_vip_content()]
         return self.cleanup_content(guids)
+
+    # -- Variants and schedules ---------------------------------------------
+    #
+    # Connect's public v1 API can only read schedule history. Creating and
+    # removing a schedule goes through the unversioned /__api__/schedules
+    # endpoints the dashboard itself uses.
+
+    def list_variants(self, guid: str) -> list[dict[str, Any]]:
+        """Return the variants (report outputs) of the content item *guid*."""
+        resp = self._client.get(f"/applications/{guid}/variants")
+        resp.raise_for_status()
+        return resp.json()
+
+    def list_renderings(self, variant_id: int | str) -> list[dict[str, Any]]:
+        """Return every stored rendering of a variant, each with an ``id``."""
+        resp = self._client.get(f"/variants/{variant_id}/renderings")
+        resp.raise_for_status()
+        return resp.json()
+
+    def create_schedule(
+        self,
+        app_id: int | str,
+        variant_id: int | str,
+        *,
+        every_minutes: int = 1,
+        start_time: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Schedule a variant to re-render every *every_minutes* minutes (UTC).
+
+        *start_time* defaults to now; Connect treats a start within the last
+        few minutes as due and runs it on its next scheduler pass. *app_id* is
+        the numeric content ``id``, not the GUID.
+        """
+        start = (start_time or datetime.now(UTC)).astimezone(UTC)
+        resp = self._client.post(
+            "/schedules",
+            json={
+                "app_id": int(app_id),
+                "variant_id": int(variant_id),
+                "type": "minute",
+                "schedule": json.dumps({"N": every_minutes}),
+                "timezone": "UTC",
+                "start_time": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "activate": True,
+                "email": False,
+            },
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def delete_schedule(self, schedule_id: int | str) -> None:
+        """Remove the schedule identified by *schedule_id*."""
+        resp = self._client.delete(f"/schedules/{schedule_id}")
+        resp.raise_for_status()
 
     # -- Tags ---------------------------------------------------------------
 
