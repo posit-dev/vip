@@ -23,7 +23,6 @@ from vip_tests.connect.oauth import (
     INTEGRATION_NAME_PREFIX,
     STALE_INTEGRATION_SECONDS,
     build_exchange_bundle,
-    connect_api_integration_config,
     content_environment,
     run_integration_name,
     viewer_integration_config,
@@ -67,32 +66,6 @@ def oauth_exchange_integration(connect_client, vip_config):
     connect_client.delete_oauth_integration(created["guid"])
 
 
-@pytest.fixture(scope="session")
-def oauth_connect_api_integration(connect_client, oauth_exchange_integration):
-    """A Connect API integration: the content trades the viewer's session token for a key.
-
-    The credential exchange must be made by the content's owner. This hands the content a
-    short-lived key bound to its own process, instead of the API key VIP runs with.
-    """
-    try:
-        created = connect_client.create_oauth_integration(
-            run_integration_name("connect-api"),
-            connect_api_integration_config(),
-            template="connect",
-            description="Created by VIP to test the credential exchange",
-        )
-    except httpx.HTTPStatusError as exc:
-        status = exc.response.status_code
-        if status in (402, 403, 404):
-            attest.unproven(
-                f"Connect refused to register a Connect API integration (HTTP {status}), which "
-                "the exchange content needs to authenticate its credential request"
-            )
-        raise
-    yield created["guid"]
-    connect_client.delete_oauth_integration(created["guid"])
-
-
 @given("a token exchange is configured in vip.toml")
 def token_exchange_configured(vip_config):
     if vip_config.connect.oauth_token_exchange is None:
@@ -100,9 +73,8 @@ def token_exchange_configured(vip_config):
 
 
 @given("a custom Viewer OAuth integration is registered on Connect")
-def integration_registered(oauth_exchange_integration, oauth_connect_api_integration):
+def integration_registered(oauth_exchange_integration):
     assert oauth_exchange_integration
-    assert oauth_connect_api_integration
 
 
 @when(
@@ -110,11 +82,7 @@ def integration_registered(oauth_exchange_integration, oauth_connect_api_integra
     target_fixture="exchange_state",
 )
 def deploy_exchange_content(
-    connect_client,
-    vip_config,
-    oauth_exchange_integration,
-    oauth_connect_api_integration,
-    _connect_created_guids,
+    connect_client, vip_config, oauth_exchange_integration, _connect_created_guids
 ):
     python_versions = connect_client.python_versions()
     if not python_versions:
@@ -127,7 +95,6 @@ def deploy_exchange_content(
         content_environment(
             server=connect_client.base_url,
             integration_guid=oauth_exchange_integration,
-            connect_api_integration_guid=oauth_connect_api_integration,
             insecure=vip_config.insecure,
         ),
     )
@@ -140,9 +107,7 @@ def deploy_exchange_content(
     output = "\n".join(task.get("output", []) or [])
     assert task.get("finished"), f"Deployment did not finish within {timeout}s\n{output}"
     assert task.get("code") == 0, f"Deployment failed: {task.get('error')}\n{output}"
-    connect_client.set_content_oauth_integrations(
-        guid, [oauth_exchange_integration, oauth_connect_api_integration]
-    )
+    connect_client.set_content_oauth_integrations(guid, [oauth_exchange_integration])
     return {
         "guid": guid,
         "integration": oauth_exchange_integration,

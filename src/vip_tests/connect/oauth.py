@@ -16,21 +16,14 @@ from vip.proxy import ProxyConfig, build_proxy_map, proxy_for_url, verify_with_e
 
 # Integrations VIP registers carry this prefix so a sweep never touches one an operator owns.
 INTEGRATION_NAME_PREFIX = "vip-test-oauth-"
+EXCHANGE_INTEGRATION_NAME = INTEGRATION_NAME_PREFIX + "viewer-exchange"
 # An integration this old was left by a run that died; a younger one may belong to a live run.
 STALE_INTEGRATION_SECONDS = 6 * 3600
 
 
-def run_integration_name(kind: str = "viewer-exchange") -> str:
-    """A name for one of this run's integrations, so two runs on one server never share one."""
-    return f"{INTEGRATION_NAME_PREFIX}{kind}-{uuid.uuid4().hex[:8]}"
-
-
-def connect_api_integration_config() -> dict[str, Any]:
-    """Config of the Connect API integration that lets the content call the exchange.
-
-    Publisher is the lowest role that holds the credential-exchange permission.
-    """
-    return {"max_role": "Publisher"}
+def run_integration_name() -> str:
+    """A name for this run's integration, so two runs on one server never share one."""
+    return f"{EXCHANGE_INTEGRATION_NAME}-{uuid.uuid4().hex[:8]}"
 
 
 # Config keys on an integration that hold an endpoint worth probing.
@@ -75,54 +68,33 @@ def _ssl_context():
     return context
 
 
-def _exchange(server, token_type, session_token, audience, key=None):
-    body = urllib.parse.urlencode(
-        {
-            "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
-            "subject_token_type": "urn:posit:connect:user-session-token",
-            "subject_token": session_token,
-            "requested_token_type": token_type,
-            "audience": audience,
-        }
-    ).encode()
-    headers = {"Content-Type": "application/x-www-form-urlencoded"}
-    if key:
-        headers["Authorization"] = "Key " + key
-    request = urllib.request.Request(
-        server.rstrip("/") + "/__api__/v1/oauth/integrations/credentials",
-        data=body,
-        method="POST",
-        headers=headers,
-    )
-    opener = urllib.request.build_opener(
-        _NoRedirect, urllib.request.HTTPSHandler(context=_ssl_context())
-    )
-    with opener.open(request, timeout=30) as resp:
-        return json.load(resp)
-
-
 @app.get("/")
 def exchange(request: Request):
     session_token = request.headers.get("posit-connect-user-session-token")
     if not session_token:
         return JSONResponse({"error": "no user session token header"}, status_code=400)
     server = os.environ.get("CONNECT_SERVER") or os.environ["VIP_CONNECT_SERVER"]
+    body = urllib.parse.urlencode(
+        {
+            "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+            "subject_token_type": "urn:posit:connect:user-session-token",
+            "subject_token": session_token,
+            "requested_token_type": "urn:ietf:params:oauth:token-type:access_token",
+            "audience": os.environ["VIP_OAUTH_INTEGRATION_GUID"],
+        }
+    ).encode()
+    credentials = urllib.request.Request(
+        server.rstrip("/") + "/__api__/v1/oauth/integrations/credentials",
+        data=body,
+        method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    opener = urllib.request.build_opener(
+        _NoRedirect, urllib.request.HTTPSHandler(context=_ssl_context())
+    )
     try:
-        # The exchange must be made by the content owner. Connect's own API integration
-        # hands the content a short-lived key that acts as the viewer, bound to this process.
-        owner = _exchange(
-            server,
-            "urn:posit:connect:api-key",
-            session_token,
-            os.environ["VIP_CONNECT_API_INTEGRATION_GUID"],
-        )
-        payload = _exchange(
-            server,
-            "urn:ietf:params:oauth:token-type:access_token",
-            session_token,
-            os.environ["VIP_OAUTH_INTEGRATION_GUID"],
-            key=owner["access_token"],
-        )
+        with opener.open(credentials, timeout=30) as resp:
+            payload = json.load(resp)
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")[:500]
         return JSONResponse(
@@ -189,9 +161,7 @@ def build_exchange_bundle(
     return files
 
 
-def content_environment(
-    *, server: str, integration_guid: str, connect_api_integration_guid: str, insecure: bool
-) -> dict[str, str]:
+def content_environment(*, server: str, integration_guid: str, insecure: bool) -> dict[str, str]:
     """Environment variables the exchange content needs.
 
     ``VIP_CONNECT_SERVER`` is used only when Connect does not set ``CONNECT_SERVER``
@@ -200,7 +170,6 @@ def content_environment(
     env = {
         "VIP_CONNECT_SERVER": server,
         "VIP_OAUTH_INTEGRATION_GUID": integration_guid,
-        "VIP_CONNECT_API_INTEGRATION_GUID": connect_api_integration_guid,
     }
     if insecure:
         env["VIP_INSECURE"] = "1"
