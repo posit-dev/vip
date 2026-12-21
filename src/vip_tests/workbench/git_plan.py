@@ -5,12 +5,18 @@ scenarios run every stage (clone, identity, branch, file, commit, push, remote c
 delete) in a single terminal command. The command prints ONE result line,
 ``@@VIP:<stage>:<exit code>:<output tail>;;...@@END``, after the last stage: a Positron readback
 was seen dropping lines from the middle of multi-line output, and one line is read whole or not at
-all. The marker has no spaces because the VS Code readback turns spaces into non-breaking ones.
-A stage runs only if the stages before it succeeded; the remote delete runs whenever the push did.
+all. Each stage's output tail is base64-encoded, so Git output can never contain the marker or
+separator, and the marker has no spaces because the VS Code readback turns spaces into non-breaking
+ones. A stage runs only if the stages before it succeeded; the remote delete runs whenever the
+push did.
+
+The token travels in the ``VIP_GIT_TOKEN`` environment variable and a credential helper reads it,
+so it is never part of a Git command line, where ``ps`` would show it to other users.
 """
 
 from __future__ import annotations
 
+import base64
 import shlex
 
 MARKER = "@@VIP:"
@@ -24,8 +30,16 @@ REQUIRED_STAGES = STAGES[:-1]
 
 _TAIL_LINES = 3
 
-# The last lines of a stage's output on one line: newlines become '|' and tabs '_'.
-_TAIL_PIPELINE = f"$(printf %s \"$o\" | tail -n {_TAIL_LINES} | tr '\\n\\t' '|_')"
+# The last lines of a stage's output as one base64 word.
+_TAIL_PIPELINE = f"$(printf %s \"$o\" | tail -n {_TAIL_LINES} | base64 | tr -d '\\n')"
+
+# Git reads its credentials from a helper that prints the token from the environment. Config set
+# through GIT_CONFIG_* variables stays out of the command line and out of ~/.gitconfig.
+_CREDENTIAL_SETUP = (
+    "export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= "
+    "GIT_CONFIG_KEY_1=credential.helper "
+    "GIT_CONFIG_VALUE_1='!f() { echo username=x-token-auth; echo \"password=$VIP_GIT_TOKEN\"; }; f'"
+)
 
 
 def _stage(name: str, command: str, guard: str, after: str = "") -> str:
@@ -42,18 +56,20 @@ def _stage(name: str, command: str, guard: str, after: str = "") -> str:
 def build_push_plan(
     clone_dir: str,
     branch: str,
-    auth_url: str,
+    url: str,
     stamp: int,
+    token: str = "",
     email: str = "vip@posit.co",
     clone_command: str | None = None,
 ) -> str:
     """Return the single-line shell command that runs every stage in *clone_dir*.
 
+    *url* is the remote without credentials; *token* is handed to Git through the environment.
     With *clone_command* the plan starts with a ``clone`` stage that runs it.
     """
     d = shlex.quote(clone_dir)
     b = shlex.quote(branch)
-    u = shlex.quote(auth_url)
+    u = shlex.quote(url)
     ok = '[ "$ok" = 1 ]'
     pushed = '[ "$pushed" = 1 ]'
     stages = [_stage("clone", clone_command, ok)] if clone_command else []
@@ -76,10 +92,27 @@ def build_push_plan(
             ok,
             after='if [ "$rc" -eq 0 ]; then pushed=1; fi; ',
         ),
-        _stage("ls-remote", f"GIT_TERMINAL_PROMPT=0 git ls-remote {u} refs/heads/{b}", ok),
+        _stage(
+            "ls-remote", f"GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code {u} refs/heads/{b}", ok
+        ),
         _stage("delete", f"cd {d} && GIT_TERMINAL_PROMPT=0 git push -q {u} --delete {b}", pushed),
     ]
-    return 'ok=1; pushed=0; res=""; ' + "; ".join(stages) + f'; echo "{MARKER}$res{END_MARKER}"'
+    setup = f"export VIP_GIT_TOKEN={shlex.quote(token)}; {_CREDENTIAL_SETUP}; "
+    return (
+        setup
+        + 'ok=1; pushed=0; res=""; '
+        + "; ".join(stages)
+        + f'; echo "{MARKER}$res{END_MARKER}"'
+    )
+
+
+def _decode_tail(encoded: str) -> str:
+    """The stage's output tail, its lines joined with ` | `; the text as given if not base64."""
+    try:
+        text = base64.b64decode(encoded, validate=True).decode("utf-8", errors="replace")
+    except ValueError:
+        return encoded
+    return " | ".join(line for line in text.splitlines() if line)
 
 
 def parse_stages(output: str) -> dict[str, tuple[int, str]]:
@@ -97,7 +130,7 @@ def parse_stages(output: str) -> dict[str, tuple[int, str]]:
     for entry in text[start + len(MARKER) : end].split(_SEPARATOR):
         parts = entry.split(":", 2)
         if len(parts) == 3 and parts[1].isdigit():
-            results[parts[0]] = (int(parts[1]), parts[2])
+            results[parts[0]] = (int(parts[1]), _decode_tail(parts[2]))
     return results
 
 

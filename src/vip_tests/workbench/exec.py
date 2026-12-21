@@ -1268,6 +1268,24 @@ def _is_first_terminal_command(page: Page) -> bool:
     return True
 
 
+def _capture_wrapper(cmd: str, tmpfile: str, done_marker: str, donefile: str | None = None) -> str:
+    """The one-line shell text that runs *cmd* and records its output and exit status in files.
+
+    The capture files are created owner-only (``umask 077`` applies to the ``: >`` that makes
+    them, not to *cmd*), since command output can hold credentials and /tmp is shared. The whole
+    line does nothing when the capture file already exists, so typing it a second time after a
+    first submission that did start cannot run *cmd* twice.
+    """
+    precreate = f"( umask 077; : > {tmpfile}"
+    done = f'echo "{done_marker}:$rc" >> {tmpfile}'
+    if donefile:
+        precreate += f"; : > {donefile}"
+        done += f'; echo "{done_marker}:$rc" > {donefile}'
+    return (
+        f"if [ ! -e {tmpfile} ]; then {precreate} ); ( {cmd} ) > {tmpfile} 2>&1; rc=$?; {done}; fi"
+    )
+
+
 def _terminal_input_focused(page: Page) -> bool:
     """True when the active element is an integrated-terminal input."""
     try:
@@ -1318,10 +1336,11 @@ _NEW_TERMINAL_SETTLE_MS = 3_000
 def _retype_terminal_line(
     page: Page, line: str, timeout: int, *, select_terminal_tab: bool = False
 ) -> None:
-    """Refocus the terminal, clear its input with Ctrl+C, and type *line* and Enter once more.
+    """Refocus the terminal, clear its input with Ctrl+U, and type *line* and Enter once more.
 
-    Only called after the capture file proved the first line never ran, so this cannot run a
-    command twice. Ctrl+C clears a line that was typed but not submitted.
+    Called when the capture file could not be confirmed. The line is guarded by the capture file
+    (see ``_capture_wrapper``), so if the first submission did start, this one does nothing; and
+    Ctrl+U only discards a half-typed line, where Ctrl+C would interrupt a command that is running.
     """
     if select_terminal_tab:
         # Positron's console readback moves the panel to the Console tab; select Terminal again.
@@ -1333,7 +1352,7 @@ def _retype_terminal_line(
             pass
     _focus_terminal(page, timeout=timeout)
     terminal_input = _visible_terminal_input(page)
-    terminal_input.press("Control+C")
+    terminal_input.press("Control+U")
     _deliver_terminal_line(page, terminal_input, line)
     terminal_input.press("Enter")
 
@@ -1534,11 +1553,7 @@ def terminal_run(
     # only the last operand -- e.g. ``command -v python3 || command -v python``
     # sends the ``python3`` hit to the visible terminal, not the file, so
     # terminal_run returns "" with exit 0 (which then runs ``'' -m venv``).
-    shell_cmd = (
-        f"( {cmd} ) > {tmpfile} 2>&1; rc=$?; "
-        f'echo "{done_marker}:$rc" >> {tmpfile}; '
-        f'echo "{done_marker}:$rc" > {donefile}'
-    )
+    shell_cmd = _capture_wrapper(cmd, tmpfile, done_marker, donefile)
 
     ide = _detect_ide(page)
 
@@ -1580,6 +1595,8 @@ def terminal_run(
         except ExecError:
             _retype_terminal_line(page, shell_cmd, timeout, select_terminal_tab=True)
             _confirm_positron_delivery(page, tmpfile)
+        # The completion budget starts once the command is known to have started.
+        deadline = time.monotonic() + timeout / 1000.0
 
     if ide == "vscode":
         try:
@@ -1590,6 +1607,7 @@ def terminal_run(
             # a second miss is reported as not delivered.
             _retype_terminal_line(page, shell_cmd, timeout)
             _confirm_vscode_delivery(page, tmpfile)
+        deadline = time.monotonic() + timeout / 1000.0
         # VS Code: poll the one-line sentinel file (donefile) in the Monaco
         # editor. It is a single line, so Monaco's viewport virtualization
         # cannot hide it (the failure mode when polling the full, possibly long,
@@ -1704,20 +1722,39 @@ def terminal_run(
     )
 
 
+def _script_with_self_delete(shell_cmd: str) -> str:
+    """*shell_cmd* preceded by a step that deletes the script file it was read from."""
+    return f'rm -f -- "$0"; {shell_cmd}'
+
+
 def _r_launch_expr(shell_cmd: str) -> str:
     """The R expression that starts *shell_cmd* in bash in the background, as the session user.
 
-    The command goes in an R raw string so no quote or backslash in it needs escaping, and
-    ``shQuote`` hands it to ``bash -c`` as one argument. ``wait = FALSE`` returns the console at
-    once, so the readback polls the capture file while the command runs.
+    The command is written to an owner-only temporary script that deletes itself, and bash runs
+    that file, so a credential in the command never appears in a process's argument list. The
+    command goes in an R raw string so no quote or backslash in it needs escaping. ``wait =
+    FALSE`` returns the console at once, so the readback polls the capture file meanwhile.
     """
+    script = _script_with_self_delete(shell_cmd)
     delimiter = "-----"
-    while f'){delimiter}"' in shell_cmd:
+    while f'){delimiter}"' in script:
         delimiter += "-"
-    raw = f'r"{delimiter}({shell_cmd}){delimiter}"'
+    raw = f'r"{delimiter}({script}){delimiter}"'
     return (
-        f'invisible(system2("bash", c("-c", shQuote({raw})), '
-        "wait = FALSE, stdout = FALSE, stderr = FALSE))"
+        'invisible(local({f <- tempfile(fileext = ".sh"); file.create(f); Sys.chmod(f, "0600"); '
+        f"writeLines({raw}, f); "
+        'system2("bash", shQuote(f), wait = FALSE, stdout = FALSE, stderr = FALSE)}))'
+    )
+
+
+def _python_launch_expr(shell_cmd: str) -> str:
+    """The Python statement chain that does what ``_r_launch_expr`` does, for a Python console."""
+    script = _script_with_self_delete(shell_cmd)
+    return (
+        "import os, subprocess, tempfile; fd, p = tempfile.mkstemp(suffix='.sh'); "
+        f"os.write(fd, {script!r}.encode()); os.close(fd); "
+        "_ = subprocess.Popen(['bash', p], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, "
+        "stderr=subprocess.DEVNULL, start_new_session=True)"
     )
 
 
@@ -1741,8 +1778,12 @@ def positron_shell_run(
     """
     done_marker = f"VIP_DONE_{uuid.uuid4().hex}"
     tmpfile = f"/tmp/vip_term_{uuid.uuid4().hex}.txt"
-    shell_cmd = f'( {cmd} ) > {tmpfile} 2>&1; rc=$?; echo "{done_marker}:$rc" >> {tmpfile}'
-    positron_eval_r(page, _r_launch_expr(shell_cmd), timeout=timeout)
+    shell_cmd = _capture_wrapper(cmd, tmpfile, done_marker)
+    # Launch through whichever console is active, as read_file does.
+    if _positron_console_language(page, timeout) == "r":
+        positron_eval_r(page, _r_launch_expr(shell_cmd), timeout=timeout)
+    else:
+        positron_eval_python(page, _python_launch_expr(shell_cmd), timeout=timeout)
 
     deadline = time.monotonic() + timeout / 1000.0
     last_content: str | None = None

@@ -87,3 +87,20 @@ def test_git_terminal_snapshots_then_reraises(tmp_path, monkeypatch):
         git_ops._git_terminal(_FakePage(), "push", "git push", timeout=1)
 
     assert len(list(tmp_path.glob("*-push-*/snapshot.json"))) == 1
+
+
+def test_an_authenticated_run_saves_no_screenshot(tmp_path, monkeypatch):
+    monkeypatch.setenv("VIP_DIAGNOSTICS_DIR", str(tmp_path))
+    monkeypatch.setenv("VIP_GIT_TOKEN", "tok")
+    out = git_diagnostics.save_terminal_diagnostics(_FakePage(), "push", "git push")
+    assert not (out / "page.png").exists()
+    assert (
+        "skipped" in json.loads((out / "snapshot.json").read_text(encoding="utf-8"))["screenshot"]
+    )
+
+
+def test_redact_hides_the_token_in_an_environment_assignment():
+    text = "export VIP_GIT_TOKEN='tok 1'; x; VIP_GIT_TOKEN=abc123 git push"
+    redacted = git_diagnostics.redact(text)
+    assert "tok 1" not in redacted
+    assert "abc123" not in redacted

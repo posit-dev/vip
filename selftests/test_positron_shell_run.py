@@ -39,9 +39,11 @@ def _wait_for(path, needle, seconds=20):
 
 def test_launch_expression_survives_a_command_with_quotes_dollars_and_backslashes():
     expr = exec_mod._r_launch_expr('echo "it\'s $((1+1)) \\\\n" > /tmp/x')
-    assert expr.startswith('invisible(system2("bash"')
-    assert "wait = FALSE" in expr
+    assert 'Sys.chmod(f, "0600")' in expr
+    assert 'system2("bash", shQuote(f), wait = FALSE' in expr
     assert "\n" not in expr
+    # The command is in the script file, not in the argument list of the bash process.
+    assert "echo" not in expr.split("system2(")[1]
 
 
 def test_launch_expression_widens_the_raw_string_delimiter_when_the_command_contains_it():
@@ -61,6 +63,14 @@ class TestWithRealR:
         _run_r(exec_mod._r_launch_expr(cmd))
         text = _wait_for(out, "DONE")
         assert "it's 2" in text
+
+    def test_the_command_never_appears_in_the_bash_argument_list(self, tmp_path):
+        out = tmp_path / "argv.txt"
+        secret = "s3cr3t-token-value"
+        cmd = f"export T={secret}; ps -o args= -p $$ > {out}; echo DONE >> {out}"
+        _run_r(exec_mod._r_launch_expr(cmd))
+        text = _wait_for(out, "DONE")
+        assert secret not in text
 
     def test_the_whole_git_plan_runs_from_r_and_reports_one_result_line(self, tmp_path):
         remote = tmp_path / "remote.git"
@@ -88,6 +98,7 @@ class TestPositronShellRun:
     def _patch(self, monkeypatch, contents):
         monkeypatch.setattr(exec_mod.uuid, "uuid4", type("U", (), {"hex": "deadbeef"}))
         monkeypatch.setattr(exec_mod.time, "sleep", lambda s: None)
+        monkeypatch.setattr(exec_mod, "_positron_console_language", lambda page, timeout: "r")
         launched = []
         monkeypatch.setattr(
             exec_mod, "positron_eval_r", lambda page, expr, timeout=0: launched.append(expr)
@@ -125,3 +136,29 @@ class TestPositronShellRun:
         self._patch(monkeypatch, itertools.repeat(exec_mod.ExecError("x")))
         with pytest.raises(exec_mod.ExecError, match="timed out"):
             exec_mod.positron_shell_run(MagicMock(), "sleep 9", timeout=1)
+
+    def test_a_python_console_launches_the_command_through_python(self, monkeypatch):
+        self._patch(monkeypatch, ["hi\nVIP_DONE_deadbeef:0"])
+        monkeypatch.setattr(exec_mod, "_positron_console_language", lambda page, timeout: "python")
+        py = []
+        monkeypatch.setattr(
+            exec_mod, "positron_eval_python", lambda page, expr, timeout=0: py.append(expr)
+        )
+        exec_mod.positron_shell_run(MagicMock(), "echo hi", timeout=5_000)
+        assert len(py) == 1
+        assert "tempfile.mkstemp" in py[0]
+        assert "subprocess.Popen(['bash', p]" in py[0]
+
+
+def test_the_python_launch_expression_runs_the_command_and_removes_its_script(tmp_path):
+    out = tmp_path / "out.txt"
+    expr = exec_mod._python_launch_expr(f"echo 'it works' > {out}")
+    subprocess.run(
+        [sys.executable, "-c", expr],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert "it works" in _wait_for(out, "it works")
