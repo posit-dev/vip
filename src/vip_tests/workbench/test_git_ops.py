@@ -36,6 +36,7 @@ from vip_tests.workbench.conftest import (
     workbench_login,
 )
 from vip_tests.workbench.exec import ExecError, ensure_positron_console, file_exists, terminal_run
+from vip_tests.workbench.git_diagnostics import save_terminal_diagnostics
 from vip_tests.workbench.naming import current_worker_id
 from vip_tests.workbench.pages import RStudioSession, VSCodeSession
 
@@ -54,6 +55,15 @@ _TIMEOUT_IDE_READY = int(60_000 * timeout_scale())
 
 # Prefix used for test branches; mirrors unique_session_name style
 _BRANCH_PREFIX = "vip"
+
+
+def _git_terminal(page: Page, label: str, cmd: str, **kwargs) -> str:
+    """Run *cmd* with ``terminal_run``; on an ExecError save a page snapshot, then re-raise."""
+    try:
+        return terminal_run(page, cmd, **kwargs)
+    except ExecError as exc:
+        save_terminal_diagnostics(page, label, cmd, str(exc))
+        raise
 
 
 def _make_branch_name() -> str:
@@ -382,8 +392,9 @@ def _do_clone(
     clone_dir = f"{workdir}/{repo_dir}"
     q_workdir = shlex.quote(workdir)
 
-    terminal_run(
+    _git_terminal(
         page,
+        "clone",
         f"mkdir -p {q_workdir} && test ! -L {q_workdir} && test -O {q_workdir} && "
         f"chmod 700 {q_workdir} && rm -rf {shlex.quote(clone_dir)} && cd {q_workdir} && "
         f"GIT_TERMINAL_PROMPT=0 git clone {shlex.quote(auth_url)}",
@@ -436,8 +447,9 @@ def _do_branch_commit(
     # (VS Code) or console (Positron) readback, and a slow readback on a cold IDE
     # is what times out, not git. The identity is set so the commit does not fail on
     # an unconfigured author, and the file is unique so the commit has real content.
-    terminal_run(
+    _git_terminal(
         page,
+        "commit",
         f"cd {q_clone_dir} && git config user.email vip@posit.co && git config user.name VIP && "
         f"git checkout -b {q_branch} && "
         f'echo "vip test {timestamp}" > vip_test_{timestamp}.txt && '
@@ -464,8 +476,9 @@ def _do_push(
     q_clone_dir = shlex.quote(clone_dir)
     q_auth_url = shlex.quote(auth_url)
     q_branch = shlex.quote(branch)
-    terminal_run(
+    _git_terminal(
         page,
+        "push",
         f"cd {q_clone_dir} && GIT_TERMINAL_PROMPT=0 git push {q_auth_url} {q_branch}",
         timeout=_TIMEOUT_GIT_NETWORK,
         readback_lang=readback_lang,
@@ -531,8 +544,9 @@ def pushed_branch_exists(page: Page, git_session_ctx: dict, git_cfg):
 
     q_auth_url = shlex.quote(auth_url)
     q_branch = shlex.quote(branch)
-    output = terminal_run(
+    output = _git_terminal(
         page,
+        "ls-remote",
         f"GIT_TERMINAL_PROMPT=0 git ls-remote {q_auth_url} refs/heads/{q_branch}",
         timeout=_TIMEOUT_GIT_NETWORK,
         readback_lang=lang,
@@ -570,8 +584,9 @@ def _delete_remote_branch(
     q_auth_url = shlex.quote(auth_url)
     q_branch = shlex.quote(branch)
     try:
-        terminal_run(
+        _git_terminal(
             page,
+            "delete",
             f"cd {q_clone_dir} && GIT_TERMINAL_PROMPT=0 git push {q_auth_url} --delete {q_branch}",
             timeout=_TIMEOUT_GIT_NETWORK,
             readback_lang=readback_lang,

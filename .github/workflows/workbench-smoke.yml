@@ -379,6 +379,31 @@ jobs:
           VIP_TEST_USERNAME_PER_WORKER: "1"
           WORKERS: ${{ steps.workers.outputs.count }}
 
+      # When a terminal command in an IDE session times out, the page snapshot is saved by
+      # the test (git-ops-diagnostics/). This adds what only the server can say: whether
+      # the capture and done files exist, what they hold, what git processes are still
+      # running, and what the Git server logged.
+      - name: Collect Git test diagnostics from the containers
+        if: ${{ always() && env.SUITE == 'full' }}
+        env:
+          CID: ${{ steps.workbench.outputs.CONTAINER_ID }}
+        run: |
+          mkdir -p git-ops-diagnostics
+          {
+            echo "--- capture and done files (newest first)"
+            docker exec "${CID}" sh -c 'ls -lat /tmp/vip_term_* /tmp/vip_done_* 2>&1 | head -40'
+            echo "--- done files"
+            docker exec "${CID}" sh -c 'for f in $(ls -t /tmp/vip_done_* 2>/dev/null | head -8); do echo "== $f"; cat "$f"; done'
+            echo "--- capture file tails"
+            docker exec "${CID}" sh -c 'for f in $(ls -t /tmp/vip_term_* 2>/dev/null | head -6); do echo "== $f"; tail -c 1500 "$f"; echo; done'
+            echo "--- git and shell processes"
+            docker exec "${CID}" sh -c 'ps -eo pid,user,etime,stat,args | grep -E "git|bash|ssh|askpass" | grep -v grep | head -40'
+            echo "--- clone directories"
+            docker exec "${CID}" sh -c 'ls -la /tmp/vip_git_* 2>&1 | head -30'
+            echo "--- git server log"
+            docker logs --tail 60 vip-git-server 2>&1
+          } > git-ops-diagnostics/containers.txt 2>&1 || true
+
       # terminal_run puts the command it ran into a failure message, and a push failure
       # carries the token-bearing URL, which ends up in the JUnit report. ::add-mask::
       # only covers the log, so scrub the report before anything reads or uploads it;
@@ -397,11 +422,15 @@ jobs:
           token = os.environ["GIT_TOKEN"]
           if not token:
               sys.exit("no Git token to redact; the Git server step did not produce one")
-          path = pathlib.Path("smoke-results.xml")
-          text = path.read_text(encoding="utf-8")
-          path.write_text(text.replace(token, "***"), encoding="utf-8")
-          if token in path.read_text(encoding="utf-8"):
-              sys.exit("the Git token is still in smoke-results.xml")
+          paths = [pathlib.Path("smoke-results.xml")]
+          diagnostics = pathlib.Path("git-ops-diagnostics")
+          if diagnostics.is_dir():
+              paths += [p for p in diagnostics.rglob("*") if p.is_file() and p.suffix != ".png"]
+          for path in paths:
+              text = path.read_text(encoding="utf-8", errors="replace")
+              path.write_text(text.replace(token, "***"), encoding="utf-8")
+              if token in path.read_text(encoding="utf-8"):
+                  sys.exit(f"the Git token is still in {path}")
           PY
 
       # A skip would leave the job green, so assert the three push scenarios really ran.
@@ -458,6 +487,17 @@ jobs:
         with:
           name: workbench-smoke-results-${{ matrix.workbench-version }}
           path: smoke-results.xml
+
+      # The screenshots cannot be scrubbed, so they can show the token typed into the
+      # terminal; it belongs to a server that is removed before the job ends.
+      - name: Upload Git test diagnostics
+        if: ${{ always() && env.SUITE == 'full' && steps.redact.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: workbench-git-diagnostics-${{ matrix.workbench-version }}
+          path: git-ops-diagnostics
+          if-no-files-found: ignore
 
       # Write a rich job summary with test details and emoji
       - name: Write workflow summary
