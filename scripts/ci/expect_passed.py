@@ -5,13 +5,16 @@ USAGE:
 
 A job whose scenarios all skip is green, so a suite that must really run (the Git
 push scenarios, which skip when no writable repository is configured) is checked
-here. Each NAME is matched as a substring of the test case's ``classname::name``,
-so ``test_push_rstudio`` matches ``test_push_rstudio[chromium]@workbench_git_ops``.
-A NAME that matches nothing, or any match that failed, errored or skipped, fails the run.
+here. A NAME matches a test case whose name is NAME followed by the end, a ``[`` (the
+parametrize id) or a ``@`` (the xdist group pytest-xdist appends under --dist loadgroup),
+so ``test_push_rstudio`` matches ``test_push_rstudio[chromium]@workbench_git_ops`` but not
+``test_push_rstudio_extra``. Each NAME must match exactly one test case, and that case must
+have passed; no match, several matches, or a failed, errored or skipped match fails the run.
 """
 
 from __future__ import annotations
 
+import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -36,9 +39,12 @@ def problems(found: dict[str, str], expected: list[str]) -> list[str]:
     """Every expected check that matched nothing or did not pass."""
     errors = []
     for name in expected:
-        matches = {case: outcome for case, outcome in found.items() if name in case}
+        pattern = re.compile(rf"::{re.escape(name)}(\[|@|$)")
+        matches = {case: outcome for case, outcome in found.items() if pattern.search(case)}
         if not matches:
             errors.append(f"{name}: no test case matched, so nothing was checked")
+        elif len(matches) > 1:
+            errors.append(f"{name}: matched {len(matches)} test cases, expected exactly one")
         for case, outcome in matches.items():
             if outcome != "passed":
                 errors.append(f"{case}: {outcome}, expected it to pass")
