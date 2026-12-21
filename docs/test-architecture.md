@@ -305,7 +305,7 @@ Values < 1.0 are valid and useful for speeding up CI smoke checks
 `vip verify --basic` runs only the core subset of tests, excluding detailed or
 long-running checks tagged `@slow`. Today the `@slow` set covers the heavier
 Workbench checks — IDE extension installation, job execution, Git operations,
-and publishing to Connect — so a `--basic` run still exercises auth, IDE launch,
+Quarto PDF rendering, and publishing to Connect — so a `--basic` run still exercises auth, IDE launch,
 sessions, runtime versions, packages, data sources, and Chronicle.
 
 `--basic` composes with `--categories`: `vip verify --categories workbench --basic`
