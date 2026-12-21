@@ -129,15 +129,15 @@ def open_content_item(page, exchange_state):
     deadline = time.monotonic() + scaled(180)
     last = "no response"
     while time.monotonic() < deadline:
-        resp = page.request.get(exchange_state["content_url"], timeout=scaled(60_000))
-        text = resp.text()
+        resp = page.goto(exchange_state["content_url"], timeout=scaled(60_000))
+        text = resp.text() if resp is not None else ""
         try:
             payload = json.loads(text)
         except ValueError:
             payload = None
         if isinstance(payload, dict) and ("has_access_token" in payload or "error" in payload):
             return payload
-        last = f"HTTP {resp.status}: {text[:300]}"
+        last = f"HTTP {resp.status if resp is not None else '?'}: {text[:300]}"
         time.sleep(3)
     pytest.fail(f"The content item never answered with a JSON result; last response: {last}")
 
