@@ -249,8 +249,9 @@ jobs:
       #          [package_manager] URL written by the config step above and so
       #          reaches out to public PPM. Kept off the gate deliberately; a PPM
       #          outage should page the nightly, not block every merge. It also
-      #          adds the scheduled-content scenario, which waits up to three
-      #          minutes for Connect to render a one-minute schedule.
+      #          adds the slow Quarto PDF render (LuaLaTeX builds its font cache
+      #          on first use) and the scheduled-content scenario, which waits up
+      #          to three minutes for Connect to render a one-minute schedule.
       - name: Run Connect smoke tests
         run: |
           files="
@@ -273,6 +274,7 @@ jobs:
             echo "::notice::Including the cross-product suite; this tier depends on public PPM."
             files="${files}
               src/vip_tests/cross_product/test_integration.py
+              src/vip_tests/connect/test_quarto_pdf.py
               src/vip_tests/connect/test_scheduled_content.py
             "
           fi
