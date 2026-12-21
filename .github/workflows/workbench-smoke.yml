@@ -15,6 +15,7 @@ on:
       - '.github/actions/rename-smoke-job/**'
       - '.github/actions/check-smoke-status/**'
       - 'scripts/ci/expect_red.py'
+      - 'scripts/ci/git-server.sh'
   pull_request:
   # Scheduled/manual runs fan the suite out across the Workbench support window
   # (see the set-matrix job). PR/push runs stay single-version.
@@ -79,6 +80,7 @@ jobs:
               - '.github/actions/rename-smoke-job/**'
               - '.github/actions/check-smoke-status/**'
               - 'scripts/ci/expect_red.py'
+              - 'scripts/ci/git-server.sh'
 
   # Emit the Workbench version list for the product job. PR/push runs the
   # current release only (single required check, unchanged); scheduled/manual
@@ -106,6 +108,8 @@ jobs:
     # Measured ~14.3 min median, up to 14.9 max — the heaviest job in the repo.
     # The nightly "full" tier adds ~9 more files on top of the gate set.
     timeout-minutes: 30
+    env:
+      SUITE: ${{ inputs.suite || (github.event_name == 'schedule' && 'full' || 'gate') }}
     strategy:
       fail-fast: false
       matrix:
@@ -164,6 +168,20 @@ jobs:
       # Set up Python and install VIP
       - name: Set up VIP
         uses: ./.github/actions/setup-vip
+
+      # Full tier only: a throwaway Gitea next to Workbench, so the git-ops push scenarios
+      # have a repository they can write to with no outside account or secret. The
+      # script joins the Workbench container to the server's network and trusts its
+      # certificate; see scripts/ci/git-server.sh.
+      - name: Start Git server
+        id: gitserver
+        if: env.SUITE == 'full'
+        env:
+          CID: ${{ steps.workbench.outputs.CONTAINER_ID }}
+        run: |
+          OUTPUT=$(bash scripts/ci/git-server.sh up "${CID}")
+          echo "::add-mask::$(sed -n 's/^GIT_TOKEN=//p' <<< "${OUTPUT}")"
+          echo "${OUTPUT}" >> "$GITHUB_OUTPUT"
 
       # Generate vip.toml from with-workbench outputs
       # The password is deliberately NOT written here — it is passed to pytest as
@@ -237,6 +255,10 @@ jobs:
           [package_manager]
           enabled = true
           url = "https://p3m.dev"
+
+          [workbench.git_test]
+          clone_url = "${GIT_CLONE_URL}"
+          auth_method = "https-token"
           EOF
           else
             cat >> vip.toml << EOF
@@ -247,7 +269,7 @@ jobs:
           fi
           echo "--- generated vip.toml ---"; cat vip.toml
         env:
-          SUITE: ${{ inputs.suite || (github.event_name == 'schedule' && 'full' || 'gate') }}
+          GIT_CLONE_URL: ${{ steps.gitserver.outputs.GIT_CLONE_URL }}
 
       # Workbench refuses a second sign-in by the same user within
       # auth-sign-in-throttle-seconds (5 s by default) and answers it with
@@ -310,8 +332,9 @@ jobs:
           if [ "${SUITE}" = "full" ]; then
             echo "::notice::Running the full Workbench suite, not the PR gate set."
             # Measured outcomes against a bare container, per file:
-            #   test_git_ops         3/6 — clones pass; pushes skip, the test repo
-            #                        is anonymous read-only (git_test.auth_method=none)
+            #   test_git_ops         6/6 — clones and pushes run against the Git
+            #                        server started above (https-token); the push
+            #                        scenarios are checked to pass, not skip, below
             #   test_session_capacity 1/1
             #   test_jobs            1/2 — no Background Jobs tab in the container
             #   test_runtime_versions 1/1 — file now holds a single scenario,
@@ -346,12 +369,39 @@ jobs:
             --vip-config=vip.toml \
             --junitxml=smoke-results.xml
         env:
-          # PR/push get the gate set. The nightly schedule runs everything, so the
-          # slow suites are still exercised daily without taxing the merge path.
-          SUITE: ${{ inputs.suite || (github.event_name == 'schedule' && 'full' || 'gate') }}
+          # SUITE (job env) picks the gate set for PR/push; the nightly schedule runs
+          # everything, so the slow suites are still exercised daily without taxing
+          # the merge path.
+          VIP_GIT_TOKEN: ${{ steps.gitserver.outputs.GIT_TOKEN }}
           VIP_TEST_PASSWORD: ${{ steps.workbench.outputs.WORKBENCH_PASSWORD }}
           VIP_TEST_USERNAME_PER_WORKER: "1"
           WORKERS: ${{ steps.workers.outputs.count }}
+
+      # A skip would leave the job green, so assert the three push scenarios really ran.
+      - name: Require the Git push scenarios to pass
+        if: ${{ !cancelled() && env.SUITE == 'full' }}
+        run: |
+          python3 - << 'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          wanted = ("test_push_rstudio", "test_push_vscode", "test_push_positron")
+          cases = list(ET.parse("smoke-results.xml").getroot().iter("testcase"))
+          failed = []
+          for name in wanted:
+              matches = [c for c in cases if c.get("name") == name]
+              outcome = "missing"
+              if len(matches) == 1:
+                  outcome = next(
+                      (c.tag for c in matches[0] if c.tag in ("failure", "error", "skipped")),
+                      "passed",
+                  )
+              print(f"{name}: {outcome}")
+              if outcome != "passed":
+                  failed.append(name)
+          if failed:
+              sys.exit(f"these must pass, not skip or fail: {failed}")
+          PY
 
       # A check that passes against a broken deployment proves nothing (#625). Rerun
       # the login and reachability checks with a wrong password and an unreachable
@@ -410,6 +460,10 @@ jobs:
           requested-version: ${{ matrix.workbench-version }}
           resolved-version: ${{ steps.version.outputs.resolved }}
           url: ${{ steps.workbench.outputs.WORKBENCH_URL }}
+
+      - name: Stop Git server
+        if: ${{ always() && env.SUITE == 'full' }}
+        run: bash scripts/ci/git-server.sh down
 
       # Stop and remove the Workbench container
       - name: Stop Workbench
