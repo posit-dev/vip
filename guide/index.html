@@ -110,7 +110,20 @@ vip verify --connect-url https://connect.example.com -f "login and not saml"
 vip verify --connect-url https://connect.example.com --filter "not login"
 
 # Pass extra flags to pytest
-vip verify --connect-url https://connect.example.com -- -x --tb=long</code></pre> <h3>Test categories</h3> <div class="table-wrap"> <table> <thead> <tr> <th>Category</th> <th>Marker</th> <th>Description</th> </tr> </thead> <tbody> <tr> <td>Prerequisites</td> <td><code>prerequisites</code></td> <td>Server reachability, auth, admin onboarding</td> </tr> <tr> <td>Package Manager</td> <td><code>package-manager</code></td> <td>CRAN, PyPI, Bioconductor, and OpenVSX mirrors, repos, authenticated/private package access</td> </tr> <tr> <td>Connect</td> <td><code>connect</code></td> <td>Login, deploy, data sources, packages, email</td> </tr> <tr> <td>Workbench</td> <td><code>workbench</code></td> <td>Login, IDE launch, sessions, packages</td> </tr> <tr> <td>Cross-product</td> <td><code>cross_product</code></td> <td>SSL, monitoring, system resources</td> </tr> <tr> <td>Performance</td> <td><code>performance</code></td> <td>Load times, concurrency, resource usage (opt-in; use <code>--performance-tests</code>)</td> </tr> <tr> <td>Security</td> <td><code>security</code></td> <td>HTTPS, auth policy, secrets storage</td> </tr> </tbody> </table> </div> <h3 id="troubleshooting">Troubleshooting</h3> <p>
+vip verify --connect-url https://connect.example.com -- -x --tb=long</code></pre> <h3>Test categories</h3> <div class="table-wrap"> <table> <thead> <tr> <th>Category</th> <th>Marker</th> <th>Description</th> </tr> </thead> <tbody> <tr> <td>Prerequisites</td> <td><code>prerequisites</code></td> <td>Server reachability, auth, admin onboarding</td> </tr> <tr> <td>Package Manager</td> <td><code>package-manager</code></td> <td>CRAN, PyPI, Bioconductor, and OpenVSX mirrors, repos, authenticated/private package access</td> </tr> <tr> <td>Connect</td> <td><code>connect</code></td> <td>Login, deploy, data sources, packages, email</td> </tr> <tr> <td>Workbench</td> <td><code>workbench</code></td> <td>Login, IDE launch, sessions, packages</td> </tr> <tr> <td>Cross-product</td> <td><code>cross_product</code></td> <td>SSL, monitoring, system resources</td> </tr> <tr> <td>Performance</td> <td><code>performance</code></td> <td>Load times, concurrency, resource usage (opt-in; use <code>--performance-tests</code>)</td> </tr> <tr> <td>Security</td> <td><code>security</code></td> <td>HTTPS, auth policy, secrets storage</td> </tr> </tbody> </table> </div> <h3 id="smoke">Smoke checks</h3> <p>
+Pass <code>--smoke</code> to check only that each configured
+            product is up. It runs each product's health check, the Package
+            Manager homepage, and the Connect and Package Manager version checks
+            when <code>vip.toml</code> sets a version. No smoke check logs in,
+            so a URL is enough:
+</p> <pre><code>vip verify --connect-url https://connect.example.com --smoke</code></pre> <p>
+Connect returns its version only to callers with an API key, so
+            the Connect version check needs <code>VIP_CONNECT_API_KEY</code>.
+            Set it, or add <code>--no-auth</code> to skip that check.
+<code>--smoke</code> works with <code>--categories</code>:
+<code>--smoke --categories package-manager</code> runs only the
+            Package Manager checks.
+</p> <h3 id="troubleshooting">Troubleshooting</h3> <p>
 Add <code>--verbose</code> for detailed output, including full
             tracebacks, authentication progress, and IdP login steps. This is
             especially helpful when diagnosing headless auth or MFA issues.
