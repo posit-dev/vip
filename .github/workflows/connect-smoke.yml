@@ -409,6 +409,10 @@ jobs:
       # context, which reads SSL_CERT_FILE, so the test steps set that too.
       - name: Start the TLS proxy in front of Connect
         run: |
+          # The runner image ships apache2 and nginx; stop them if they hold
+          # the proxy's ports, and print whatever still listens there.
+          sudo systemctl stop apache2 nginx 2> /dev/null || true
+          sudo ss -ltnp 'sport = :80 or sport = :443' || true
           scripts/ci/start-tls-proxy.sh "${RUNNER_TEMP}/tls" "${UPSTREAM}"
           for _ in $(seq 1 30); do
             curl -fsS --cacert "${RUNNER_TEMP}/tls/ca.crt" https://localhost/__ping__ > /dev/null && exit 0
