@@ -116,6 +116,17 @@ def exchange(request: Request):
 """
 
 
+def content_name(prefix: str, integration_guid: str) -> str:
+    """A content name unique to this run: Connect replaces same-name content on a conflict."""
+    return f"{prefix}-{integration_guid[:8]}"
+
+
+def integration_auth_type(integration: dict[str, Any]) -> str | None:
+    """The integration's authentication type, from the record or, failing that, its config."""
+    config = integration.get("config") or {}
+    return integration.get("auth_type") or config.get("auth_type")
+
+
 def viewer_integration_config(exchange: OAuthTokenExchangeConfig) -> dict[str, Any]:
     """The ``config`` of the custom Viewer integration VIP registers for the exchange."""
     config: dict[str, Any] = {

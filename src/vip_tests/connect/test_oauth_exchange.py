@@ -24,11 +24,12 @@ from vip_tests.connect.oauth import (
     STALE_INTEGRATION_SECONDS,
     build_exchange_bundle,
     content_environment,
+    content_name,
     run_integration_name,
     viewer_integration_config,
 )
 
-_CONTENT_NAME = "vip-oauth-exchange-test"
+_CONTENT_NAME_PREFIX = "vip-oauth-exchange-test"
 
 
 @scenario("test_oauth_exchange.feature", "A viewer's OAuth access token reaches content")
@@ -87,7 +88,9 @@ def deploy_exchange_content(
     python_versions = connect_client.python_versions()
     if not python_versions:
         attest.unproven("Connect has no Python installation to run the exchange content")
-    content = connect_client.create_content(_CONTENT_NAME)
+    content = connect_client.create_content(
+        content_name(_CONTENT_NAME_PREFIX, oauth_exchange_integration)
+    )
     guid = content["guid"]
     _connect_created_guids.append(guid)
     connect_client.set_content_environment(

@@ -14,7 +14,9 @@ from vip.config import ConnectConfig, OAuthTokenExchangeConfig, VIPConfig, confi
 from vip_tests.connect.oauth import (
     build_exchange_bundle,
     content_environment,
+    content_name,
     endpoints_to_probe,
+    integration_auth_type,
     matching_integrations,
     missing_integrations,
     probe_endpoint,
@@ -264,6 +266,18 @@ class TestHelpers:
         app = build_exchange_bundle("3.12.0")["app.py"]
         assert "_NoRedirect" in app
         assert "return None" in app
+
+    def test_content_name_follows_the_integration(self):
+        assert content_name("vip-x", "abcdef12-3456") == "vip-x-abcdef12"
+        assert content_name("vip-x", "11111111-1") != content_name("vip-x", "22222222-2")
+
+    def test_auth_type_is_read_from_the_record_or_its_config(self):
+        assert integration_auth_type({"auth_type": "Service Account"}) == "Service Account"
+        assert integration_auth_type({"config": {"auth_type": "Viewer"}}) == "Viewer"
+        assert (
+            integration_auth_type({"auth_type": "Viewer", "config": {"auth_type": "x"}}) == "Viewer"
+        )
+        assert integration_auth_type({"config": None}) is None
 
     def test_run_names_are_unique_and_prefixed(self):
         a, b = run_integration_name(), run_integration_name()

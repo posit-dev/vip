@@ -9,6 +9,7 @@ from vip import attest
 from vip_tests.connect.oauth import (
     SERVICE_ACCOUNT,
     endpoints_to_probe,
+    integration_auth_type,
     matching_integrations,
     missing_integrations,
     probe_endpoint,
@@ -57,7 +58,7 @@ def integration_endpoints_respond(connect_client, vip_config, oauth_lookup):
     failures: list[str] = []
     for item in oauth_lookup["found"]:
         name = item.get("name")
-        if item.get("auth_type") == SERVICE_ACCOUNT:
+        if integration_auth_type(item) == SERVICE_ACCOUNT:
             verdict = connect_client.verify_oauth_integration(item["guid"])
             if verdict["status"] != 200:
                 failures.append(
