@@ -181,6 +181,8 @@ provider = "password"
 
 # Identity provider for --headless-auth: "keycloak", "okta", "snowflake", "entra"
 # Only required when provider is "oidc", "saml", or "oauth2".
+# With provider = "ldap", --headless-auth signs in through the product's own login
+# form, so no idp is needed.
 # For Snowflake Native App deployments, use provider = "oauth2" and
 # idp = "snowflake"
 # Azure AD tenants use idp = "entra". Set a first and last name on the Entra

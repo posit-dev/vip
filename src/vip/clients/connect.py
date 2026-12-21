@@ -6,6 +6,7 @@ avoid tight coupling to a particular release of the Connect client library.
 
 from __future__ import annotations
 
+import json
 import math
 import time
 from datetime import UTC, datetime
@@ -21,6 +22,11 @@ from vip.proxy import ProxyConfig, proxy_for_url, verify_with_env_ca
 from vip.timeouts import scaled
 
 _VIP_CONTENT_TAG = "_vip_test"
+
+
+class ContentNameConflictError(RuntimeError):
+    """A content name VIP wants is taken by an item VIP did not create."""
+
 
 # Longest server-side hold Connect allows for GET /v1/tasks/{id}?wait=N.
 _MAX_TASK_WAIT = 20
@@ -130,15 +136,22 @@ class ConnectClient(BaseClient):
     def create_content(self, name: str, **kwargs: Any) -> dict[str, Any]:
         """Create a new content item tagged for VIP cleanup.
 
-        If content with the same name already exists (409 Conflict), the
-        existing item is deleted and creation is retried.
+        If content with the same name already exists (409 Conflict) and that
+        item carries VIP's cleanup tag, it is a leftover from an earlier VIP
+        run: it is deleted and creation is retried. An item without the tag
+        is never deleted; ContentNameConflictError is raised instead.
         """
         payload: dict[str, Any] = {"name": name, **kwargs}
         resp = self._client.post("/v1/content", json=payload)
         if resp.status_code == 409:
-            # Content with this name already exists — clean it up and retry.
             existing = self._find_content_by_name(name)
             if existing:
+                if not self._has_vip_tag(existing["guid"]):
+                    raise ContentNameConflictError(
+                        f"Content named {name!r} already exists on Connect and is not "
+                        f"tagged {_VIP_CONTENT_TAG!r}, so VIP will not delete it. "
+                        "Rename or remove it, or run VIP with a different content name."
+                    )
                 self.delete_content(existing["guid"])
             resp = self._client.post("/v1/content", json=payload)
         resp.raise_for_status()
@@ -154,6 +167,17 @@ class ConnectClient(BaseClient):
             items = resp.json()
             return items[0] if items else None
         return None
+
+    def _has_vip_tag(self, guid: str) -> bool:
+        """Return True only when content *guid* is confirmed to carry VIP's cleanup tag."""
+        try:
+            resp = self._client.get(f"/v1/content/{guid}/tags")
+            resp.raise_for_status()
+            return any(tag.get("name") == _VIP_CONTENT_TAG for tag in resp.json())
+        except Exception:  # noqa: BLE001
+            # Tolerated: if the tags cannot be read, treat the item as not VIP's,
+            # so create_content refuses to delete it rather than guessing.
+            return False
 
     def delete_content(self, guid: str) -> None:
         """Delete the content item identified by *guid*."""
@@ -432,6 +456,60 @@ class ConnectClient(BaseClient):
             except httpx.HTTPError:
                 continue
         return deleted
+
+    # -- Variants and schedules ---------------------------------------------
+    #
+    # Connect's public v1 API can only read schedule history. Creating and
+    # removing a schedule goes through the unversioned /__api__/schedules
+    # endpoints the dashboard itself uses.
+
+    def list_variants(self, guid: str) -> list[dict[str, Any]]:
+        """Return the variants (report outputs) of the content item *guid*."""
+        resp = self._client.get(f"/applications/{guid}/variants")
+        resp.raise_for_status()
+        return resp.json()
+
+    def list_renderings(self, variant_id: int | str) -> list[dict[str, Any]]:
+        """Return every stored rendering of a variant, each with an ``id``."""
+        resp = self._client.get(f"/variants/{variant_id}/renderings")
+        resp.raise_for_status()
+        return resp.json()
+
+    def create_schedule(
+        self,
+        app_id: int | str,
+        variant_id: int | str,
+        *,
+        every_minutes: int = 1,
+        start_time: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Schedule a variant to re-render every *every_minutes* minutes (UTC).
+
+        *start_time* defaults to now; Connect treats a start within the last
+        few minutes as due and runs it on its next scheduler pass. *app_id* is
+        the numeric content ``id``, not the GUID.
+        """
+        start = (start_time or datetime.now(UTC)).astimezone(UTC)
+        resp = self._client.post(
+            "/schedules",
+            json={
+                "app_id": int(app_id),
+                "variant_id": int(variant_id),
+                "type": "minute",
+                "schedule": json.dumps({"N": every_minutes}),
+                "timezone": "UTC",
+                "start_time": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "activate": True,
+                "email": False,
+            },
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def delete_schedule(self, schedule_id: int | str) -> None:
+        """Remove the schedule identified by *schedule_id*."""
+        resp = self._client.delete(f"/schedules/{schedule_id}")
+        resp.raise_for_status()
 
     # -- Tags ---------------------------------------------------------------
 
