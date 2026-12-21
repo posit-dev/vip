@@ -1262,7 +1262,7 @@ def _terminal_input_focused(page: Page) -> bool:
         return False
 
 
-def _focus_terminal(page: Page, timeout: int = 30_000, *, hard: bool = False) -> None:
+def _focus_terminal(page: Page, timeout: int = 30_000) -> None:
     """Give the integrated terminal's input keyboard focus, or raise ExecError.
 
     A readback leaves focus in an editor (VS Code), or on the Console tab (Positron), and can
@@ -1273,15 +1273,6 @@ def _focus_terminal(page: Page, timeout: int = 30_000, *, hard: bool = False) ->
     """
     for _ in range(2):
         page.keyboard.press("Escape")
-    if hard:
-        # A retry: also select the Terminal tab by clicking it, in case the palette command
-        # did not move the panel off the Console tab or the Problems/Output views.
-        try:
-            page.get_by_role("tab", name=re.compile(r"^Terminal\b", re.I)).first.click(
-                timeout=3_000
-            )
-        except Exception:  # noqa: BLE001 - the palette command and focus check below still run
-            pass
     try:
         _focus_explorer(page)
         _run_palette_command(page, "Terminal: Focus Terminal", timeout=timeout)
@@ -1299,28 +1290,6 @@ def _focus_terminal(page: Page, timeout: int = 30_000, *, hard: bool = False) ->
         "delivered to a shell. Something else (a quick input, a dialog, the console) holds "
         "keyboard focus."
     )
-
-
-# Times a command line is typed into the terminal before terminal_run reports it as not delivered.
-# A retry is only made when the capture file proves the earlier line never ran, and it clears the
-# input line first so a typed-but-not-submitted line cannot be concatenated with the retry.
-_DELIVERY_ATTEMPTS = 3
-
-# Seconds a Positron command may go without a single successful readback before it is
-# treated as not delivered. A command that started has created its capture file by then.
-_POSITRON_DELIVERY_WINDOW_S = 20.0
-
-
-def _send_terminal_line(page: Page, line: str, timeout: int, *, retry: bool) -> None:
-    """Focus the terminal and type *line* followed by Enter; on a retry clear the input first."""
-    _focus_terminal(page, timeout=timeout, hard=retry)
-    terminal_input = _visible_terminal_input(page)
-    if retry:
-        terminal_input.press("Control+C")
-    # _deliver_terminal_line focuses rather than clicks: a pointer click is intercepted by the
-    # terminal panel's "Terminal actions" toolbar overlay, while focus() is not.
-    _deliver_terminal_line(page, terminal_input, line)
-    terminal_input.press("Enter")
 
 
 # How long a VS Code terminal command has to create its capture file before terminal_run
@@ -1496,19 +1465,16 @@ def terminal_run(
     ide = _detect_ide(page)
 
     _ensure_terminal_open(page, timeout=timeout)
-    attempts_left = _DELIVERY_ATTEMPTS
     if ide in ("vscode", "positron"):
-        _send_terminal_line(page, shell_cmd, timeout, retry=False)
-    else:
-        terminal_input = _visible_terminal_input(page)
-        # _deliver_terminal_line focuses rather than clicks: the xterm textarea only
-        # needs keyboard focus to receive input, and a pointer click is intercepted
-        # by the terminal panel's "Terminal actions" toolbar overlay (which sits over
-        # the textarea), timing out the click. focus() is not subject to
-        # pointer-event interception.
-        _deliver_terminal_line(page, terminal_input, shell_cmd)
-        terminal_input.press("Enter")
-    attempts_left -= 1
+        _focus_terminal(page, timeout=timeout)
+    terminal_input = _visible_terminal_input(page)
+    # _deliver_terminal_line focuses rather than clicks: the xterm textarea only
+    # needs keyboard focus to receive input, and a pointer click is intercepted
+    # by the terminal panel's "Terminal actions" toolbar overlay (which sits over
+    # the textarea), timing out the click. focus() is not subject to
+    # pointer-event interception.
+    _deliver_terminal_line(page, terminal_input, shell_cmd)
+    terminal_input.press("Enter")
 
     deadline = time.monotonic() + timeout / 1000.0
     poll_interval = 1.0
@@ -1522,15 +1488,7 @@ def terminal_run(
     readback_successes = 0
 
     if ide == "vscode":
-        while True:
-            try:
-                _confirm_vscode_delivery(page, tmpfile, window_s=_DELIVERY_WINDOW_S / 2)
-                break
-            except ExecError:
-                if attempts_left <= 0:
-                    raise
-                attempts_left -= 1
-                _send_terminal_line(page, shell_cmd, timeout, retry=True)
+        _confirm_vscode_delivery(page, tmpfile)
         # VS Code: poll the one-line sentinel file (donefile) in the Monaco
         # editor. It is a single line, so Monaco's viewport virtualization
         # cannot hide it (the failure mode when polling the full, possibly long,
@@ -1587,17 +1545,7 @@ def terminal_run(
         # full-remaining-budget behavior -- its console is ready immediately, so
         # there is nothing to retry around.
         positron_wedged_since: float | None = None
-        positron_sent_at = time.monotonic()
         while time.monotonic() < deadline:
-            if (
-                ide == "positron"
-                and readback_successes == 0
-                and attempts_left > 0
-                and time.monotonic() - positron_sent_at > _POSITRON_DELIVERY_WINDOW_S
-            ):
-                attempts_left -= 1
-                _send_terminal_line(page, shell_cmd, timeout, retry=True)
-                positron_sent_at = time.monotonic()
             remaining_ms = max(1, int((deadline - time.monotonic()) * 1000))
             if ide == "positron":
                 # Distinguish "kernel still warming up" from "kernel wedged and

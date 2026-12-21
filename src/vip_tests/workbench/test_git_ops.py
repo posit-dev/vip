@@ -43,7 +43,8 @@ from vip_tests.workbench.exec import (
     rstudio_eval,
     terminal_run,
 )
-from vip_tests.workbench.git_diagnostics import save_terminal_diagnostics
+from vip_tests.workbench.git_diagnostics import redact, save_terminal_diagnostics
+from vip_tests.workbench.git_plan import build_push_plan, first_failure, parse_stages
 from vip_tests.workbench.naming import current_worker_id
 from vip_tests.workbench.pages import RStudioSession, VSCodeSession
 from vip_tests.workbench.pages.rstudio_git_pane import (
@@ -453,30 +454,14 @@ def _do_branch_commit(
     git_cfg,
     readback_lang: str,
 ) -> str:
-    """Create a branch, configure git identity, add a file, and commit."""
-    clone_dir = git_session_ctx["clone_dir"]
+    """Plan the branch, identity, file and commit; nothing runs until the push step.
+
+    VS Code and Positron can lose a second or later terminal command in a session, so the
+    whole sequence runs as one command in :func:`_do_push`.
+    """
     branch = _make_branch_name()
     git_session_ctx["branch"] = branch
-
-    q_clone_dir = shlex.quote(clone_dir)
-    q_branch = shlex.quote(branch)
-    timestamp = time.time_ns()
-
-    # One terminal_run for the whole local sequence: every call costs an editor
-    # (VS Code) or console (Positron) readback, and a slow readback on a cold IDE
-    # is what times out, not git. The identity is set so the commit does not fail on
-    # an unconfigured author, and the file is unique so the commit has real content.
-    _git_terminal(
-        page,
-        "commit",
-        f"cd {q_clone_dir} && git config user.email vip@posit.co && git config user.name VIP && "
-        f"git checkout -b {q_branch} && "
-        f'echo "vip test {timestamp}" > vip_test_{timestamp}.txt && '
-        f"git add . && git commit -m 'vip test commit {timestamp}'",
-        timeout=_TIMEOUT_GIT_NETWORK,
-        readback_lang=readback_lang,
-    )
-
+    git_session_ctx["stamp"] = time.time_ns()
     return branch
 
 
@@ -487,24 +472,23 @@ def _do_push(
     readback_lang: str,
     _wb_git_cleanup_state: dict,
 ) -> None:
-    """Push the current branch to origin, registering it for safety-net cleanup."""
+    """Run branch, commit, push, remote check and remote delete as one terminal command."""
     clone_dir = git_session_ctx["clone_dir"]
     branch = git_session_ctx["branch"]
     auth_url = _inject_token_into_url(git_cfg.clone_url, git_cfg.token)
+    plan = build_push_plan(clone_dir, branch, auth_url, git_session_ctx["stamp"])
 
-    q_clone_dir = shlex.quote(clone_dir)
-    q_auth_url = shlex.quote(auth_url)
-    q_branch = shlex.quote(branch)
-    _git_terminal(
-        page,
-        "push",
-        f"cd {q_clone_dir} && GIT_TERMINAL_PROMPT=0 git push {q_auth_url} {q_branch}",
-        timeout=_TIMEOUT_GIT_NETWORK,
-        readback_lang=readback_lang,
-    )
-
-    # Register for session-level safety-net cleanup
+    # Registered first: if the push lands but a later stage or the readback fails, the
+    # session-level safety net still deletes the branch.
     _wb_git_cleanup_state["pending"].append((auth_url, branch))
+    output = _git_terminal(
+        page, "push", plan, timeout=_TIMEOUT_GIT_NETWORK, readback_lang=readback_lang
+    )
+    results = parse_stages(output)
+    git_session_ctx["stages"] = results
+    problem = first_failure(results)
+    if problem:
+        raise AssertionError(redact(f"git push sequence failed: {problem}"))
 
 
 @when("I create a branch and commit a file in the RStudio terminal")
@@ -648,24 +632,13 @@ def cloned_dir_exists(page: Page, git_session_ctx: dict):
 
 
 @then("the pushed branch exists on the remote")
-def pushed_branch_exists(page: Page, git_session_ctx: dict, git_cfg):
-    """Verify the pushed branch is visible via ``git ls-remote``."""
+def pushed_branch_exists(git_session_ctx: dict):
+    """Verify the branch is on the remote, from the ``git ls-remote`` stage of the push command."""
     branch = git_session_ctx["branch"]
-    ide = git_session_ctx.get("ide", "RStudio")
-    lang = "python" if ide == "VS Code" else "r"
-    auth_url = _inject_token_into_url(git_cfg.clone_url, git_cfg.token)
-
-    q_auth_url = shlex.quote(auth_url)
-    q_branch = shlex.quote(branch)
-    output = _git_terminal(
-        page,
-        "ls-remote",
-        f"GIT_TERMINAL_PROMPT=0 git ls-remote {q_auth_url} refs/heads/{q_branch}",
-        timeout=_TIMEOUT_GIT_NETWORK,
-        readback_lang=lang,
-    )
-    assert branch in output, (
-        f"Branch {branch!r} not found in remote refs. git ls-remote output: {output!r}"
+    code, tail = git_session_ctx["stages"]["ls-remote"]
+    assert code == 0, f"git ls-remote exited with status {code}: {redact(tail)}"
+    assert branch in tail, (
+        f"Branch {branch!r} not found in remote refs. git ls-remote output: {redact(tail)!r}"
     )
 
 
@@ -691,21 +664,11 @@ def _delete_remote_branch(
             f"Refusing to delete protected branch {branch!r}. "
             "Test branches must use the vip-<timestamp> naming convention."
         )
-    clone_dir = git_session_ctx["clone_dir"]
-    auth_url = _inject_token_into_url(git_cfg.clone_url, git_cfg.token)
-    q_clone_dir = shlex.quote(clone_dir)
-    q_auth_url = shlex.quote(auth_url)
-    q_branch = shlex.quote(branch)
-    try:
-        _git_terminal(
-            page,
-            "delete",
-            f"cd {q_clone_dir} && GIT_TERMINAL_PROMPT=0 git push {q_auth_url} --delete {q_branch}",
-            timeout=_TIMEOUT_GIT_NETWORK,
-            readback_lang=readback_lang,
-        )
-    except ExecError:
-        pass  # Branch may already be deleted; safety net will try again
+    # The delete ran as the last stage of the push command. If it did not succeed, the branch
+    # stays registered and the session-level safety net tries again.
+    stage = git_session_ctx.get("stages", {}).get("delete")
+    if stage is None or stage[0] != 0:
+        return
 
     # Mark as cleaned up so the session-level safety net skips this branch
     pending = _wb_git_cleanup_state.get("pending", [])

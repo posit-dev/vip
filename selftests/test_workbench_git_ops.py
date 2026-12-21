@@ -26,6 +26,7 @@ import pytest
 
 from vip.config import GitTestConfig, VIPConfig, WorkbenchConfig
 from vip.gherkin import parse_feature_file
+from vip_tests.workbench import git_plan as git_ops_plan
 from vip_tests.workbench import test_git_ops as git_ops
 
 
@@ -110,30 +111,44 @@ def _clone_prefix(monkeypatch, workdir: Path) -> str:
     return captured["cmd"].split(" && cd ", 1)[0]
 
 
-def test_branch_and_commit_run_as_one_terminal_command(monkeypatch):
+def test_branch_and_commit_only_plan_and_push_runs_one_terminal_command(monkeypatch):
     calls: list[tuple[str, int]] = []
 
     def fake_terminal_run(page, cmd, timeout=30_000, *, readback_lang="r"):
         calls.append((cmd, timeout))
-        return ""
+        return "\n".join(f"@@VIP:{n}:0:ok" for n in git_ops_plan.STAGES)
 
     monkeypatch.setattr(git_ops, "terminal_run", fake_terminal_run)
     ctx = {"clone_dir": "/tmp/vip_git_gw0/repo"}
+    cfg = _FakeGitCfg("https://git.example.com/vip/repo.git", "tok")
+    state: dict = {"pending": []}
 
-    branch = git_ops._do_branch_commit(object(), ctx, object(), "python")  # type: ignore[arg-type]
-
-    assert len(calls) == 1
-    cmd, timeout = calls[0]
+    branch = git_ops._do_branch_commit(object(), ctx, cfg, "python")  # type: ignore[arg-type]
+    assert calls == []
     assert ctx["branch"] == branch
-    order = [
-        "cd /tmp/vip_git_gw0/repo",
-        "git config user.email",
-        f"git checkout -b {branch}",
-        "git add .",
-        "git commit",
+
+    git_ops._do_push(object(), ctx, cfg, "python", state)  # type: ignore[arg-type]
+    assert len(calls) == 1
+    assert calls[0][1] == git_ops._TIMEOUT_GIT_NETWORK
+    assert state["pending"] == [
+        ("https://x-token-auth:tok@git.example.com:443/vip/repo.git".replace(":443", ""), branch)
     ]
-    assert [cmd.index(part) for part in order] == sorted(cmd.index(part) for part in order)
-    assert timeout == git_ops._TIMEOUT_GIT_NETWORK
+
+    git_ops._delete_remote_branch(object(), ctx, cfg, "python", state)  # type: ignore[arg-type]
+    assert len(calls) == 1
+    assert state["pending"] == []
+
+
+def test_a_failed_stage_names_the_stage_and_hides_the_token(monkeypatch):
+    out = "@@VIP:config:0:\n@@VIP:branch:0:\n@@VIP:file:0:\n@@VIP:commit:0:\n"
+    out += "@@VIP:push:128:fatal: https://x-token-auth:sekret@h/r.git denied"
+    monkeypatch.setattr(git_ops, "terminal_run", lambda *a, **k: out)
+    ctx = {"clone_dir": "/tmp/x/repo", "branch": "vip-1", "stamp": 1}
+    cfg = _FakeGitCfg("https://h/r.git", "sekret")
+    with pytest.raises(AssertionError) as exc:
+        git_ops._do_push(object(), ctx, cfg, "r", {"pending": []})  # type: ignore[arg-type]
+    assert "stage 'push' exited with status 128" in str(exc.value)
+    assert "sekret" not in str(exc.value)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="runs the clone command in a POSIX shell")
