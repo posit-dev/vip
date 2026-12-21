@@ -73,6 +73,8 @@ def exchange(request: Request):
     session_token = request.headers.get("posit-connect-user-session-token")
     if not session_token:
         return JSONResponse({"error": "no user session token header"}, status_code=400)
+    # Connect puts the content owner's key in CONNECT_API_KEY (Applications.DefaultAPIKeyEnv),
+    # which the credential exchange requires.
     server = os.environ.get("CONNECT_SERVER") or os.environ["VIP_CONNECT_SERVER"]
     body = urllib.parse.urlencode(
         {
@@ -87,7 +89,10 @@ def exchange(request: Request):
         server.rstrip("/") + "/__api__/v1/oauth/integrations/credentials",
         data=body,
         method="POST",
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        headers={
+            "Authorization": "Key " + os.environ["CONNECT_API_KEY"],
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
     )
     opener = urllib.request.build_opener(
         _NoRedirect, urllib.request.HTTPSHandler(context=_ssl_context())

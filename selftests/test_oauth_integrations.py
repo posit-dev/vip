@@ -256,6 +256,10 @@ class TestHelpers:
             server="https://c", integration_guid="g", insecure=False
         )
 
+    def test_exchange_app_uses_the_key_connect_provides(self):
+        app = build_exchange_bundle("3.12.0")["app.py"]
+        assert 'os.environ["CONNECT_API_KEY"]' in app
+
     def test_exchange_app_refuses_redirects(self):
         app = build_exchange_bundle("3.12.0")["app.py"]
         assert "_NoRedirect" in app
