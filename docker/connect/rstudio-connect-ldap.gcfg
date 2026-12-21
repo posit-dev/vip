@@ -1,0 +1,22 @@
+; Posit Connect configuration for the LDAP sign-in E2E stack.
+; WARNING: For CI/local LDAP testing only -- the bind password below is a
+; throwaway value seeded into docker/ldap/seed.ldif's directory, not a
+; production credential.
+
+[Server]
+SenderEmail = vip@localhost
+Address = http://localhost:3939
+
+[HTTP]
+Listen = :3939
+
+[Authentication]
+Provider = ldap
+
+[LDAP]
+; The directory is on the stack's private network and serves plain LDAP.
+ServerAddress = ldap.vip.test
+PermitInsecureServer = true
+BindDN = cn=admin,dc=vip,dc=example,dc=com
+BindPassword = vip_admin_password
+UserSearchBaseDN = ou=people,dc=vip,dc=example,dc=com

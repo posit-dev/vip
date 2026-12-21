@@ -1,0 +1,119 @@
+# LDAP sign-in E2E stack: an OpenLDAP directory with a seeded test user, fronted by
+# real Connect and Workbench containers that both authenticate against it, for
+# exercising VIP's login scenarios under provider = "ldap" in CI without a customer
+# directory.
+#
+# Connect talks to the directory directly (docker/connect/rstudio-connect-ldap.gcfg).
+# Workbench has no LDAP setting of its own: it authenticates through PAM, and the
+# stock image already routes PAM and NSS through sssd, so the Workbench service only
+# adds an sssd domain pointing at the same directory (docker/workbench/sssd-ldap.conf).
+# Neither product has a local account for the test user -- Workbench resolves it
+# from the directory.
+#
+# The directory sits on a private Compose network and serves plain LDAP, so unlike
+# compose.mock-idp.yml there are no certificates and no /etc/hosts entries; the
+# products are reached over HTTP on localhost.
+#
+# The test user's name and password are defined in docker/ldap/seed.ldif and must
+# stay in sync with VIP_TEST_USERNAME/VIP_TEST_PASSWORD below.
+#
+# Usage:
+#   just ldap-up      # start the directory + Connect + Workbench
+#   just ldap-down    # tear down and remove the volumes
+#
+# License keys (required, same as compose.yml):
+#   PCT_LICENSE, PWB_LICENSE
+
+# Fixed project name so volume and network names are deterministic regardless of
+# the checkout directory.
+name: vip-ldap
+
+services:
+  ldap:
+    image: osixia/openldap:1.5.0
+    command: ["--copy-service"]
+    environment:
+      LDAP_ORGANISATION: VIP
+      LDAP_DOMAIN: vip.example.com
+      LDAP_ADMIN_PASSWORD: vip_admin_password
+      LDAP_TLS: "false"
+    volumes:
+      - ./docker/ldap/seed.ldif:/container/service/slapd/assets/config/bootstrap/ldif/custom/seed.ldif:ro
+    networks:
+      vip-ldap:
+        aliases:
+          - ldap.vip.test
+    # Healthy only once the seed has been loaded: a search under ou=people fails
+    # with "No such object" until the custom LDIF is applied.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          ldapsearch -x -H ldap://localhost -D cn=admin,dc=vip,dc=example,dc=com
+          -w vip_admin_password -b uid=vip_test,ou=people,dc=vip,dc=example,dc=com
+          -s base dn
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s
+
+  connect:
+    image: ghcr.io/posit-dev/connect:${PCT_VERSION:-latest}
+    # Same requirement compose.yml documents for this image: the rsandbox
+    # privilege-separation subsystem needs a privileged container.
+    privileged: true
+    # The stock image has no ENTRYPOINT, so this one runs ahead of its startup.sh.
+    entrypoint: ["/usr/local/bin/entrypoint-ldap.sh"]
+    command: ["/usr/local/bin/startup.sh"]
+    depends_on:
+      ldap:
+        condition: service_healthy
+    environment:
+      PCT_LICENSE: ${PCT_LICENSE:-}
+    volumes:
+      - connect-ldap-data:/var/lib/rstudio-connect
+      - ./docker/connect/rstudio-connect-ldap.gcfg:/etc/rstudio-connect/rstudio-connect.gcfg:ro
+      - ./docker/connect/entrypoint-ldap.sh:/usr/local/bin/entrypoint-ldap.sh:ro
+    ports:
+      - "127.0.0.1:3939:3939"
+    networks:
+      - vip-ldap
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3939/__ping__"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  workbench:
+    build:
+      context: ./docker/workbench
+      dockerfile: Dockerfile.ldap
+      args:
+        PWB_VERSION: ${PWB_VERSION:-latest}
+    depends_on:
+      ldap:
+        condition: service_healthy
+    environment:
+      PWB_LICENSE: ${PWB_LICENSE:-}
+      VIP_TEST_USERNAME: ${VIP_TEST_USERNAME:-vip_test}
+    volumes:
+      - workbench-ldap-home:/home
+    ports:
+      - "127.0.0.1:8787:8787"
+    networks:
+      - vip-ldap
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8787"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+networks:
+  vip-ldap:
+    driver: bridge
+
+volumes:
+  connect-ldap-data:
+  workbench-ldap-home:
