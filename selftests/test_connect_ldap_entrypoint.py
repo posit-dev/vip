@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="the entrypoint is a bash script run inside a Linux container"
+)
 
 SCRIPT = Path(__file__).resolve().parent.parent / "docker" / "connect" / "entrypoint-ldap.sh"
 
@@ -22,6 +27,7 @@ def _run(tmp_path: Path, license_value: str) -> dict[str, str]:
         env={"PATH": "/usr/bin:/bin", "PCT_LICENSE": license_value},
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     )
     return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
