@@ -1059,29 +1059,52 @@ def _dismiss_workspace_trust(page: Page) -> None:
             return
 
 
+def _modifier_key(page: Page) -> str:
+    """The shortcut modifier of the browser's platform: ``Meta`` on macOS, else ``Control``.
+
+    VS Code binds its editor and palette shortcuts to Cmd on macOS and Ctrl elsewhere, so a
+    ``Meta+W`` pressed on Linux is silently ignored.
+    """
+    try:
+        platform = page.evaluate("navigator.platform")
+    except Exception:  # noqa: BLE001 - an unreadable platform falls back to the Linux/Windows keys
+        return "Control"
+    return "Meta" if isinstance(platform, str) and "Mac" in platform else "Control"
+
+
+def _run_palette_command(page: Page, command: str, timeout: int = 30_000) -> None:
+    """Run ``>command`` from the command palette and leave the palette closed or advanced.
+
+    Opens the palette with this platform's shortcut first and the other as a fallback, then
+    types the command name and presses Enter. The caller moves focus off the terminal first,
+    because a focused terminal hands the shortcut to the shell.
+    """
+    primary = _modifier_key(page)
+    fallback = "Meta" if primary == "Control" else "Control"
+    page.keyboard.press(f"{primary}+Shift+P")
+    pal = page.locator(".quick-input-box input")
+    try:
+        pal.wait_for(state="visible", timeout=3_000)
+    except PlaywrightTimeoutError:
+        page.keyboard.press(f"{fallback}+Shift+P")
+        pal.wait_for(state="visible", timeout=timeout)
+
+    pal.fill(f">{command}")
+    page.wait_for_timeout(300)
+    pal.press("Enter")
+    page.wait_for_timeout(300)
+
+
 def _open_file_in_vscode_editor(page: Page, abspath: str, timeout: int = 30_000) -> None:
     """Open *abspath* in the Monaco editor via the command palette.
 
     Uses ``>File: Open File`` in the command palette, filling the absolute
     path into the path input.  Dismisses the Workspace Trust dialog afterward.
-    Mac keybinding (``Meta+Shift+P``) is tried first; ``Control+Shift+P`` is
-    the fallback for Linux sessions.
+    The shortcut for the browser's platform is tried first, the other as a fallback.
     """
     _focus_explorer(page)
 
-    # Try Meta+Shift+P (Mac keybinding), fall back to Control+Shift+P.
-    page.keyboard.press("Meta+Shift+P")
-    pal = page.locator(".quick-input-box input")
-    try:
-        pal.wait_for(state="visible", timeout=3_000)
-    except PlaywrightTimeoutError:
-        page.keyboard.press("Control+Shift+P")
-        pal.wait_for(state="visible", timeout=timeout)
-
-    pal.fill(">File: Open File")
-    page.wait_for_timeout(300)
-    pal.press("Enter")
-    page.wait_for_timeout(300)
+    _run_palette_command(page, "File: Open File", timeout=timeout)
 
     fp = page.locator(".quick-input-box input")
     fp.wait_for(state="visible", timeout=timeout)
@@ -1124,12 +1147,9 @@ def _close_active_editor(page: Page) -> None:
     disk on the next ``_open_file_in_vscode_editor`` call.
     """
     try:
-        page.keyboard.press("Meta+W")
-    except Exception:  # noqa: BLE001
-        try:
-            page.keyboard.press("Control+W")
-        except Exception:  # noqa: BLE001
-            pass
+        page.keyboard.press(f"{_modifier_key(page)}+W")
+    except Exception:  # noqa: BLE001 - a failed close only leaves a tab open
+        pass
     page.wait_for_timeout(200)
 
 
@@ -1227,6 +1247,84 @@ def _ensure_terminal_open(page: Page, timeout: int = 30_000) -> None:
         # VS Code / Positron: open the integrated terminal (creates one if none).
         page.keyboard.press("Control+`")
     expect(_visible_terminal_input(page)).to_be_visible(timeout=timeout)
+
+
+def _terminal_input_focused(page: Page) -> bool:
+    """True when the active element is an integrated-terminal input."""
+    try:
+        return bool(
+            page.evaluate(
+                "(sel) => !!document.activeElement && document.activeElement.matches(sel)",
+                VSCodeSession.TERMINAL_INPUT,
+            )
+        )
+    except Exception:  # noqa: BLE001 - an unreadable focus state counts as not focused
+        return False
+
+
+def _focus_terminal(page: Page, timeout: int = 30_000) -> None:
+    """Give the integrated terminal's input keyboard focus, or raise ExecError.
+
+    A readback leaves focus in an editor (VS Code), or on the Console tab (Positron), and can
+    leave a quick input open. Typing then goes to that widget instead of the shell, the command
+    never runs, and the failure only shows up as a done-marker timeout. This dismisses any open
+    quick input or notification, runs ``Terminal: Focus Terminal`` so the terminal view is the
+    active one, focuses its input, and checks that the input really holds focus.
+    """
+    for _ in range(2):
+        page.keyboard.press("Escape")
+    try:
+        _focus_explorer(page)
+        _run_palette_command(page, "Terminal: Focus Terminal", timeout=timeout)
+    except Exception:  # noqa: BLE001 - the direct focus and the check below still decide the outcome
+        page.keyboard.press("Escape")
+    terminal_input = _visible_terminal_input(page)
+    expect(terminal_input).to_be_visible(timeout=timeout)
+    for _ in range(3):
+        terminal_input.focus()
+        if _terminal_input_focused(page):
+            return
+        page.wait_for_timeout(300)
+    raise ExecError(
+        "terminal_run: the terminal input could not be focused, so the command was not "
+        "delivered to a shell. Something else (a quick input, a dialog, the console) holds "
+        "keyboard focus."
+    )
+
+
+# How long a VS Code terminal command has to create its capture file before terminal_run
+# reports it as not delivered. The redirect creates the file the moment the shell starts the
+# command, so a file still missing after this window means the shell never received the line.
+_DELIVERY_WINDOW_S = 15.0
+
+
+def _confirm_vscode_delivery(
+    page: Page, tmpfile: str, window_s: float = _DELIVERY_WINDOW_S
+) -> None:
+    """Raise ExecError unless the command's capture file shows up within *window_s*.
+
+    The shell creates *tmpfile* as soon as it starts the command, so opening it in the editor
+    succeeds only once the command was really delivered. Failing here reports "not delivered"
+    in seconds instead of the full done-marker timeout.
+    """
+    deadline = time.monotonic() + window_s
+    last_error = "no attempt completed"
+    while True:
+        try:
+            _open_file_in_vscode_editor(page, tmpfile, timeout=3_000)
+            _read_vscode_editor_text(page, timeout=3_000)
+            _close_active_editor(page)
+            return
+        except Exception as exc:  # noqa: BLE001 - any readback failure means "not seen yet"
+            last_error = f"{type(exc).__name__}: {exc}"
+            page.keyboard.press("Escape")
+        if time.monotonic() >= deadline:
+            raise ExecError(
+                f"terminal_run: the command was not delivered to a shell -- its capture file "
+                f"{tmpfile!r} did not appear within {window_s:.0f}s. The terminal did not receive "
+                f"the typed line (focus was elsewhere). Last readback error: {last_error}"
+            )
+        time.sleep(1.0)
 
 
 # Max characters of captured output quoted in a timeout message. Enough to show
@@ -1367,6 +1465,8 @@ def terminal_run(
     ide = _detect_ide(page)
 
     _ensure_terminal_open(page, timeout=timeout)
+    if ide in ("vscode", "positron"):
+        _focus_terminal(page, timeout=timeout)
     terminal_input = _visible_terminal_input(page)
     # _deliver_terminal_line focuses rather than clicks: the xterm textarea only
     # needs keyboard focus to receive input, and a pointer click is intercepted
@@ -1388,6 +1488,7 @@ def terminal_run(
     readback_successes = 0
 
     if ide == "vscode":
+        _confirm_vscode_delivery(page, tmpfile)
         # VS Code: poll the one-line sentinel file (donefile) in the Monaco
         # editor. It is a single line, so Monaco's viewport virtualization
         # cannot hide it (the failure mode when polling the full, possibly long,
@@ -1404,6 +1505,10 @@ def terminal_run(
                 marker_text = ""
                 last_readback_error = f"{type(exc).__name__}: {exc}"
             parsed = _parse_done_marker(marker_text, done_marker)
+            if parsed is None:
+                # The sentinel file does not exist until the command finishes, so a poll can
+                # leave the Open File picker waiting on a path that is not there yet.
+                page.keyboard.press("Escape")
             if parsed is not None:
                 _, exit_code = parsed
                 # Read the actual command output (best-effort; the marker already
