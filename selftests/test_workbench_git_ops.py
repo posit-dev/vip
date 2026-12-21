@@ -116,7 +116,7 @@ def test_branch_and_commit_only_plan_and_push_runs_one_terminal_command(monkeypa
 
     def fake_terminal_run(page, cmd, timeout=30_000, *, readback_lang="r"):
         calls.append((cmd, timeout))
-        return "\n".join(f"@@VIP:{n}:0:ok" for n in git_ops_plan.STAGES)
+        return "@@VIP:" + "".join(f"{n}:0:ok;;" for n in git_ops_plan.STAGES) + "@@END"
 
     monkeypatch.setattr(git_ops, "terminal_run", fake_terminal_run)
     ctx = {"clone_dir": "/tmp/vip_git_gw0/repo"}
@@ -140,8 +140,8 @@ def test_branch_and_commit_only_plan_and_push_runs_one_terminal_command(monkeypa
 
 
 def test_a_failed_stage_names_the_stage_and_hides_the_token(monkeypatch):
-    out = "@@VIP:config:0:\n@@VIP:branch:0:\n@@VIP:file:0:\n@@VIP:commit:0:\n"
-    out += "@@VIP:push:128:fatal: https://x-token-auth:sekret@h/r.git denied"
+    out = "@@VIP:config:0:;;branch:0:;;file:0:;;commit:0:;;"
+    out += "push:128:fatal: https://x-token-auth:sekret@h/r.git denied;;@@END"
     monkeypatch.setattr(git_ops, "terminal_run", lambda *a, **k: out)
     ctx = {"clone_dir": "/tmp/x/repo", "branch": "vip-1", "stamp": 1}
     cfg = _FakeGitCfg("https://h/r.git", "sekret")
@@ -277,7 +277,7 @@ class TestGitConfigSupportsPushingSkipMessage:
     def test_anonymous_auth_skip_message(self):
         git_cfg = GitTestConfig(clone_url="https://github.com/org/repo.git", auth_method="none")
         with pytest.raises(pytest.skip.Exception) as exc_info:
-            git_ops.git_config_supports_pushing(git_cfg)
+            git_ops.git_config_supports_pushing(git_cfg, {})
         msg = exc_info.value.msg
         assert "auth_method='none' is anonymous (read-only)" in msg
         assert "auth_method='https-token'" in msg
@@ -288,4 +288,4 @@ class TestGitConfigSupportsPushingSkipMessage:
             clone_url="https://github.com/org/repo.git", auth_method="https-token", token="tok"
         )
         # Should not raise/skip.
-        git_ops.git_config_supports_pushing(git_cfg)
+        git_ops.git_config_supports_pushing(git_cfg, {})

@@ -260,13 +260,14 @@ def git_config_available(vip_config):
 
 
 @given("the Git test config supports pushing")
-def git_config_supports_pushing(git_cfg):
-    """Skip write scenarios under anonymous (read-only) auth."""
+def git_config_supports_pushing(git_cfg, git_session_ctx: dict):
+    """Skip write scenarios under anonymous (read-only) auth; mark the scenario as a push."""
     if git_cfg.auth_method == "none":
         attest.not_applicable(
             "workbench.git_test.auth_method='none' is anonymous (read-only). "
             "Push/commit scenarios require auth_method='https-token' with VIP_GIT_TOKEN set."
         )
+    git_session_ctx["push_scenario"] = True
 
 
 # ---------------------------------------------------------------------------
@@ -392,17 +393,24 @@ def _do_clone(
     repo_dir = _repo_dir_from_url(git_cfg.clone_url)
     clone_dir = f"{workdir}/{repo_dir}"
     q_workdir = shlex.quote(workdir)
+    clone_command = (
+        f"mkdir -p {q_workdir} && test ! -L {q_workdir} && test -O {q_workdir} && "
+        f"chmod 700 {q_workdir} && rm -rf {shlex.quote(clone_dir)} && cd {q_workdir} && "
+        f"GIT_TERMINAL_PROMPT=0 git clone {shlex.quote(auth_url)}"
+    )
+    git_session_ctx["clone_dir"] = clone_dir
+    if git_session_ctx.get("push_scenario"):
+        # A push scenario clones as the first stage of its single terminal command.
+        git_session_ctx["clone_command"] = clone_command
+        return clone_dir
 
     _git_terminal(
         page,
         "clone",
-        f"mkdir -p {q_workdir} && test ! -L {q_workdir} && test -O {q_workdir} && "
-        f"chmod 700 {q_workdir} && rm -rf {shlex.quote(clone_dir)} && cd {q_workdir} && "
-        f"GIT_TERMINAL_PROMPT=0 git clone {shlex.quote(auth_url)}",
+        clone_command,
         timeout=_TIMEOUT_GIT_NETWORK,
         readback_lang=readback_lang,
     )
-    git_session_ctx["clone_dir"] = clone_dir
     return clone_dir
 
 
@@ -453,11 +461,14 @@ def _do_push(
     readback_lang: str,
     _wb_git_cleanup_state: dict,
 ) -> None:
-    """Run branch, commit, push, remote check and remote delete as one terminal command."""
+    """Run clone, branch, commit, push, remote check and remote delete as one terminal command."""
     clone_dir = git_session_ctx["clone_dir"]
     branch = git_session_ctx["branch"]
     auth_url = _inject_token_into_url(git_cfg.clone_url, git_cfg.token)
-    plan = build_push_plan(clone_dir, branch, auth_url, git_session_ctx["stamp"])
+    clone_command = git_session_ctx.get("clone_command")
+    plan = build_push_plan(
+        clone_dir, branch, auth_url, git_session_ctx["stamp"], clone_command=clone_command
+    )
 
     # Registered first: if the push lands but a later stage or the readback fails, the
     # session-level safety net still deletes the branch.
@@ -467,7 +478,7 @@ def _do_push(
     )
     results = parse_stages(output)
     git_session_ctx["stages"] = results
-    problem = first_failure(results)
+    problem = first_failure(results, with_clone=bool(clone_command))
     if problem:
         raise AssertionError(redact(f"git push sequence failed: {problem}"))
 
