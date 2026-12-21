@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 from vip_tests.workbench.quarto_pdf import (
     EXIT_NO_QUARTO,
@@ -18,7 +22,13 @@ from vip_tests.workbench.quarto_pdf import (
     render_command,
 )
 
-_BASE_PATH = "/usr/bin:/bin"
+_posix_shell = pytest.mark.skipif(
+    sys.platform == "win32", reason="runs the render command in a POSIX shell"
+)
+
+# Utilities the render command and the stubs call. They are linked into a private
+# directory so the tests never see a Quarto or TeX install on the host.
+_TOOLS = ("sh", "env", "mktemp", "base64", "wc", "tr", "tail", "find", "rm", "cat")
 
 
 def _stub(directory: Path, name: str, body: str) -> None:
@@ -27,10 +37,20 @@ def _stub(directory: Path, name: str, body: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
 
 
+def _tools_dir(tmp_path: Path) -> Path:
+    tools = tmp_path / "tools"
+    tools.mkdir(exist_ok=True)
+    for name in _TOOLS:
+        link = tools / name
+        if not link.exists():
+            link.symlink_to(shutil.which(name) or f"/bin/{name}")
+    return tools
+
+
 def _run(tmp_path: Path, bin_dir: Path) -> tuple[subprocess.CompletedProcess[str], Path]:
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
-    env = {"HOME": str(home), "PATH": f"{bin_dir}:{_BASE_PATH}"}
+    env = {"HOME": str(home), "PATH": f"{bin_dir}:{_tools_dir(tmp_path)}"}
     result = subprocess.run(
         render_command(),
         shell=True,
@@ -58,6 +78,7 @@ _RENDER_OK = f'printf "%%PDF-1.5 fake" > {PDF_NAME}\necho rendering\n'
 _RENDER_FAIL = 'echo "luaotfload | load : no writeable cache path, quiting"\nexit 1\n'
 
 
+@_posix_shell
 class TestRenderCommand:
     def test_success_reports_size_and_removes_workdir(self, tmp_path):
         result, home = _run(tmp_path, _bin(tmp_path, quarto=_RENDER_OK))

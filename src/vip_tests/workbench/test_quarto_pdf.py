@@ -136,10 +136,11 @@ def start_rstudio_session(page: Page, quarto_context: dict):
     try:
         launch_btn.wait_for(state="visible", timeout=TIMEOUT_QUICK)
     except PlaywrightTimeoutError:
-        _cancel_dialog_and_skip(
-            page,
-            f"{ide_display} tab opened but Launch button did not appear -- "
-            "the IDE may not be installed on this Workbench instance",
+        dismiss_new_session_dialog(page)
+        attest.unproven(
+            f"{ide_display} tab opened but its Launch button never appeared, so no session "
+            "could be started and the Quarto PDF check never ran. The tab opening means the "
+            "IDE is present; this is a UI or readiness problem, not a missing IDE."
         )
 
     page.fill(NewSessionDialog.SESSION_NAME, session_name)
