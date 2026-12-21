@@ -863,6 +863,9 @@ class TestTerminalRun:
         monkeypatch.setattr(exec_mod, "_ensure_terminal_open", lambda p, timeout=30_000: None)
         monkeypatch.setattr(exec_mod, "_focus_terminal", lambda p, timeout=30_000: None)
         monkeypatch.setattr(exec_mod, "_confirm_vscode_delivery", lambda p, f, window_s=0: None)
+        monkeypatch.setattr(
+            exec_mod, "_confirm_positron_delivery", lambda p, f, window_s=None: None
+        )
         monkeypatch.setattr(exec_mod.uuid, "uuid4", _FixedUUID)
 
     @staticmethod
@@ -1857,6 +1860,47 @@ class TestVscodeDeliveryRetry:
 
     def test_two_misses_raise_not_delivered(self, monkeypatch):
         delivered = self._setup(monkeypatch, ["miss", "miss"])
+        with pytest.raises(exec_mod.ExecError, match="not delivered"):
+            exec_mod.terminal_run(MagicMock(), "echo hi", timeout=1_000)
+        assert len(delivered) == 2
+
+
+class TestPositronDeliveryRetry:
+    def _setup(self, monkeypatch, exists):
+        monkeypatch.setattr(exec_mod, "_detect_ide", lambda p: "positron")
+        monkeypatch.setattr(exec_mod, "_ensure_terminal_open", lambda p, timeout=30_000: False)
+        monkeypatch.setattr(exec_mod, "_focus_terminal", lambda p, timeout=30_000, **kw: None)
+        monkeypatch.setattr(exec_mod, "_positron_console_state_label", lambda p: None)
+        monkeypatch.setattr(exec_mod.uuid, "uuid4", _FixedUUID)
+        monkeypatch.setattr(exec_mod.time, "sleep", lambda s: None)
+        delivered = []
+        monkeypatch.setattr(
+            exec_mod, "_deliver_terminal_line", lambda p, ti, line: delivered.append(line)
+        )
+        answers = iter(exists)
+        monkeypatch.setattr(exec_mod, "file_exists", lambda *a, **k: next(answers))
+        monkeypatch.setattr(
+            exec_mod, "read_file", MagicMock(return_value="ok\nVIP_DONE_deadbeef:0")
+        )
+        return delivered
+
+    def test_a_present_capture_file_means_one_delivery(self, monkeypatch):
+        delivered = self._setup(monkeypatch, [True])
+        exec_mod.terminal_run(MagicMock(), "echo hi", timeout=1_000)
+        assert len(delivered) == 1
+
+    def test_a_missing_capture_file_is_retyped_once_after_ctrl_c(self, monkeypatch):
+        monkeypatch.setattr(exec_mod, "_POSITRON_DELIVERY_WINDOW_S", 0.0)
+        delivered = self._setup(monkeypatch, [False, True])
+        page = MagicMock()
+        exec_mod.terminal_run(page, "echo hi", timeout=1_000)
+        assert len(delivered) == 2
+        pressed = [c.args[0] for c in page.locator.return_value.last.press.call_args_list]
+        assert "Control+C" in pressed
+
+    def test_two_misses_raise_not_delivered_instead_of_timing_out(self, monkeypatch):
+        monkeypatch.setattr(exec_mod, "_POSITRON_DELIVERY_WINDOW_S", 0.0)
+        delivered = self._setup(monkeypatch, [False, False])
         with pytest.raises(exec_mod.ExecError, match="not delivered"):
             exec_mod.terminal_run(MagicMock(), "echo hi", timeout=1_000)
         assert len(delivered) == 2
