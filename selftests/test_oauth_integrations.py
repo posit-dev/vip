@@ -236,6 +236,11 @@ class TestHelpers:
         assert manifest["python"]["version"] == "3.12.0"
         compile(files["app.py"], "app.py", "exec")
 
+    def test_exchange_app_posts_a_form(self):
+        app = build_exchange_bundle("3.12.0")["app.py"]
+        assert "application/x-www-form-urlencoded" in app
+        assert "urllib.parse.urlencode" in app
+
     def test_content_environment(self):
         env = content_environment(
             api_key="k", server="https://c", integration_guid="g", insecure=True

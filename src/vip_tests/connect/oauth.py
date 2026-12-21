@@ -30,6 +30,7 @@ import json
 import os
 import ssl
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from fastapi import FastAPI, Request
@@ -57,7 +58,7 @@ def exchange(request: Request):
     if not session_token:
         return JSONResponse({"error": "no user session token header"}, status_code=400)
     server = os.environ.get("CONNECT_SERVER") or os.environ["VIP_CONNECT_SERVER"]
-    body = json.dumps(
+    body = urllib.parse.urlencode(
         {
             "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
             "subject_token_type": "urn:posit:connect:user-session-token",
@@ -72,7 +73,7 @@ def exchange(request: Request):
         method="POST",
         headers={
             "Authorization": "Key " + os.environ["CONNECT_API_KEY"],
-            "Content-Type": "application/json",
+            "Content-Type": "application/x-www-form-urlencoded",
         },
     )
     try:
