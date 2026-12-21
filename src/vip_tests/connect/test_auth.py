@@ -13,7 +13,8 @@ from vip.clients.connect_pages import LoginPage
 from vip_tests.connect.conftest import (
     assert_authenticated,
     assert_not_authenticated,
-    is_login_form_test,
+    native_form_provider,
+    starts_signed_out,
 )
 
 
@@ -44,14 +45,15 @@ def page(
     browser_context_args: dict,
     auth_provider: str,
 ):
-    """Override the default page fixture for the password-login scenarios.
+    """Override the default page fixture for the login-form scenarios.
 
     Under password auth the browser must start logged out, so storage_state
     (injected by --interactive-auth / --headless-auth) is stripped; otherwise a
     pre-loaded session would pass the login check without the form being used.
-    Other providers and tests keep storage_state.
+    The wrong-password scenario is logged out under LDAP too. Other providers
+    and tests keep storage_state.
     """
-    strip_storage_state = auth_provider == "password" and is_login_form_test(request.node)
+    strip_storage_state = starts_signed_out(request.node, auth_provider)
     args = {
         k: v
         for k, v in browser_context_args.items()
@@ -103,9 +105,10 @@ def enter_credentials(page, test_username, test_password, auth_provider, interac
 
 @when("enters a valid username with an incorrect password")
 def enter_wrong_password(page, test_username, auth_provider):
-    if auth_provider != "password":
+    if not native_form_provider(auth_provider):
         attest.not_applicable(
-            f"A wrong-password login only applies to the password provider, not {auth_provider!r}."
+            "A wrong-password login only applies to the password and LDAP providers, "
+            f"not {auth_provider!r}."
         )
     if not test_username:
         pytest.fail("The wrong-password login test requires VIP_TEST_USERNAME to be set.")
