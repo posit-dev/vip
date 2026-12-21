@@ -443,6 +443,11 @@ def secret_values(
     exchange = config.connect.oauth_token_exchange
     if exchange is not None:
         pairs.append(("connect.oauth_token_exchange.client_secret", exchange.client_secret))
+        for label, url in (
+            ("connect.oauth_token_exchange.authorization_uri", exchange.authorization_uri),
+            ("connect.oauth_token_exchange.token_uri", exchange.token_uri),
+        ):
+            pairs += url_secrets(label, url)
     for ds in config.data_sources:
         pairs += _connection_string_secrets(
             f"data_sources.{ds.name}.connection_string", ds.connection_string

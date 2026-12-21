@@ -20,10 +20,11 @@ from vip import attest
 from vip.timeouts import TIMEOUT_PAGE_LOAD, scaled
 from vip_tests.connect.conftest import _make_tar_gz
 from vip_tests.connect.oauth import (
-    EXCHANGE_INTEGRATION_NAME,
     INTEGRATION_NAME_PREFIX,
+    STALE_INTEGRATION_SECONDS,
     build_exchange_bundle,
     content_environment,
+    run_integration_name,
     viewer_integration_config,
 )
 
@@ -43,10 +44,12 @@ def oauth_exchange_integration(connect_client, vip_config):
     the integrations listed in vip.toml can name it.
     """
     exchange = vip_config.connect.oauth_token_exchange
-    connect_client.cleanup_oauth_integrations(INTEGRATION_NAME_PREFIX)
+    connect_client.cleanup_oauth_integrations(
+        INTEGRATION_NAME_PREFIX, older_than_seconds=STALE_INTEGRATION_SECONDS
+    )
     try:
         created = connect_client.create_oauth_integration(
-            EXCHANGE_INTEGRATION_NAME,
+            run_integration_name(),
             viewer_integration_config(exchange),
             description="Created by VIP to test the credential exchange",
         )
@@ -90,7 +93,6 @@ def deploy_exchange_content(
     connect_client.set_content_environment(
         guid,
         content_environment(
-            api_key=vip_config.connect.api_key,
             server=connect_client.base_url,
             integration_guid=oauth_exchange_integration,
             insecure=vip_config.insecure,

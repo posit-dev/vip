@@ -6,6 +6,7 @@ Kept apart from the step files so a selftest can import them.
 from __future__ import annotations
 
 import json
+import uuid
 from typing import Any
 
 import httpx
@@ -16,6 +17,14 @@ from vip.proxy import ProxyConfig, build_proxy_map, proxy_for_url, verify_with_e
 # Integrations VIP registers carry this prefix so a sweep never touches one an operator owns.
 INTEGRATION_NAME_PREFIX = "vip-test-oauth-"
 EXCHANGE_INTEGRATION_NAME = INTEGRATION_NAME_PREFIX + "viewer-exchange"
+# An integration this old was left by a run that died; a younger one may belong to a live run.
+STALE_INTEGRATION_SECONDS = 6 * 3600
+
+
+def run_integration_name() -> str:
+    """A name for this run's integration, so two runs on one server never share one."""
+    return f"{EXCHANGE_INTEGRATION_NAME}-{uuid.uuid4().hex[:8]}"
+
 
 # Config keys on an integration that hold an endpoint worth probing.
 _ENDPOINT_KEYS = ("authorization_uri", "token_uri")
@@ -37,6 +46,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 app = FastAPI()
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 _CA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ca.pem")
 
 
@@ -71,13 +87,13 @@ def exchange(request: Request):
         server.rstrip("/") + "/__api__/v1/oauth/integrations/credentials",
         data=body,
         method="POST",
-        headers={
-            "Authorization": "Key " + os.environ["CONNECT_API_KEY"],
-            "Content-Type": "application/x-www-form-urlencoded",
-        },
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    opener = urllib.request.build_opener(
+        _NoRedirect, urllib.request.HTTPSHandler(context=_ssl_context())
     )
     try:
-        with urllib.request.urlopen(credentials, timeout=30, context=_ssl_context()) as resp:
+        with opener.open(credentials, timeout=30) as resp:
             payload = json.load(resp)
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")[:500]
@@ -145,17 +161,13 @@ def build_exchange_bundle(
     return files
 
 
-def content_environment(
-    *, api_key: str, server: str, integration_guid: str, insecure: bool
-) -> dict[str, str]:
+def content_environment(*, server: str, integration_guid: str, insecure: bool) -> dict[str, str]:
     """Environment variables the exchange content needs.
 
-    ``CONNECT_API_KEY`` is the content owner's key, which the credential exchange
-    requires. ``VIP_CONNECT_SERVER`` is used only when Connect does not set
-    ``CONNECT_SERVER`` itself.
+    ``VIP_CONNECT_SERVER`` is used only when Connect does not set ``CONNECT_SERVER``
+    itself.
     """
     env = {
-        "CONNECT_API_KEY": api_key,
         "VIP_CONNECT_SERVER": server,
         "VIP_OAUTH_INTEGRATION_GUID": integration_guid,
     }
@@ -165,9 +177,37 @@ def content_environment(
 
 
 def missing_integrations(expected: list[str], integrations: list[dict[str, Any]]) -> list[str]:
-    """Names in *expected* that no integration on the server carries."""
-    present = {item.get("name") for item in integrations}
-    return [name for name in expected if name not in present]
+    """Names in *expected* that no integration on the server carries.
+
+    A name under VIP's own prefix also matches the run-specific names VIP registers
+    (``<name>-<suffix>``); any other name must match exactly.
+    """
+    present = {item.get("name") for item in integrations if item.get("name")}
+
+    def found(name: str) -> bool:
+        if name in present:
+            return True
+        return name.startswith(INTEGRATION_NAME_PREFIX) and any(
+            p.startswith(name + "-") for p in present
+        )
+
+    return [name for name in expected if not found(name)]
+
+
+def matching_integrations(
+    expected: list[str], integrations: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The integrations that satisfy a name in *expected* (same rule as missing_integrations)."""
+    return [item for item in integrations if _satisfies(item.get("name"), expected)]
+
+
+def _satisfies(name: Any, expected: list[str]) -> bool:
+    if not name:
+        return False
+    return any(
+        name == want or (want.startswith(INTEGRATION_NAME_PREFIX) and name.startswith(want + "-"))
+        for want in expected
+    )
 
 
 def endpoints_to_probe(integration: dict[str, Any]) -> dict[str, str]:

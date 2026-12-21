@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -14,8 +15,10 @@ from vip_tests.connect.oauth import (
     build_exchange_bundle,
     content_environment,
     endpoints_to_probe,
+    matching_integrations,
     missing_integrations,
     probe_endpoint,
+    run_integration_name,
     viewer_integration_config,
 )
 
@@ -176,29 +179,33 @@ class TestClient:
         assert seen[0].method == "PATCH"
         assert json.loads(seen[0].content) == [{"name": "A", "value": "1"}]
 
-    def test_sweep_deletes_only_prefixed_integrations(self):
+    def test_sweep_deletes_only_stale_prefixed_integrations(self):
         deleted: list[str] = []
+        old = "2020-01-01T00:00:00Z"
+        fresh = datetime.now(UTC).isoformat()
 
         def handler(request: httpx.Request) -> httpx.Response:
             if request.method == "GET":
                 return httpx.Response(
                     200,
                     json=[
-                        {"name": "vip-test-oauth-x", "guid": "g1"},
-                        {"name": "Databricks", "guid": "g2"},
-                        {"name": None, "guid": "g3"},
+                        {"name": "vip-test-oauth-old", "guid": "g1", "created_time": old},
+                        {"name": "vip-test-oauth-live", "guid": "g2", "created_time": fresh},
+                        {"name": "Databricks", "guid": "g3", "created_time": old},
+                        {"name": "vip-test-oauth-nodate", "guid": "g4"},
+                        {"name": None, "guid": "g5", "created_time": old},
                     ],
                 )
             deleted.append(request.url.path.rsplit("/", 1)[-1])
             return httpx.Response(204)
 
         client, _ = _client(handler)
-        assert client.cleanup_oauth_integrations("vip-test-oauth-") == 1
+        assert client.cleanup_oauth_integrations("vip-test-oauth-", older_than_seconds=3600) == 1
         assert deleted == ["g1"]
 
     def test_sweep_never_raises(self):
         client, _ = _client(lambda r: httpx.Response(402, json={"error": "tier"}))
-        assert client.cleanup_oauth_integrations("vip-test-oauth-") == 0
+        assert client.cleanup_oauth_integrations("vip-test-oauth-", older_than_seconds=0) == 0
 
 
 class TestHelpers:
@@ -241,15 +248,29 @@ class TestHelpers:
         assert "application/x-www-form-urlencoded" in app
         assert "urllib.parse.urlencode" in app
 
-    def test_content_environment(self):
-        env = content_environment(
-            api_key="k", server="https://c", integration_guid="g", insecure=True
-        )
-        assert env["CONNECT_API_KEY"] == "k"
+    def test_content_environment_carries_no_api_key(self):
+        env = content_environment(server="https://c", integration_guid="g", insecure=True)
         assert env["VIP_INSECURE"] == "1"
+        assert not any("KEY" in name for name in env)
         assert "VIP_INSECURE" not in content_environment(
-            api_key="k", server="https://c", integration_guid="g", insecure=False
+            server="https://c", integration_guid="g", insecure=False
         )
+
+    def test_exchange_app_refuses_redirects(self):
+        app = build_exchange_bundle("3.12.0")["app.py"]
+        assert "_NoRedirect" in app
+        assert "return None" in app
+
+    def test_run_names_are_unique_and_prefixed(self):
+        a, b = run_integration_name(), run_integration_name()
+        assert a != b
+        assert a.startswith("vip-test-oauth-viewer-exchange-")
+
+    def test_vip_prefixed_names_match_run_specific_ones_only(self):
+        items = [{"name": "vip-test-oauth-viewer-exchange-ab12"}, {"name": "Databricks-2"}]
+        assert missing_integrations(["vip-test-oauth-viewer-exchange"], items) == []
+        assert missing_integrations(["Databricks"], items) == ["Databricks"]
+        assert matching_integrations(["vip-test-oauth-viewer-exchange"], items) == items[:1]
 
     @pytest.mark.parametrize(
         ("status", "ok"),

@@ -9,6 +9,7 @@ from vip import attest
 from vip_tests.connect.oauth import (
     SERVICE_ACCOUNT,
     endpoints_to_probe,
+    matching_integrations,
     missing_integrations,
     probe_endpoint,
 )
@@ -39,7 +40,7 @@ def look_up_integrations(connect_client, vip_config):
             )
         raise
     expected = vip_config.connect.oauth_integrations
-    found = [item for item in integrations if item.get("name") in expected]
+    found = matching_integrations(expected, integrations)
     return {"integrations": integrations, "found": found}
 
 

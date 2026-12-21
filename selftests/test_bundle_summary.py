@@ -651,6 +651,17 @@ def test_summary_redacts_a_host_that_is_not_a_plain_host(url, summary):
     assert strip_url_userinfo(url) == summary
 
 
+def test_oauth_exchange_urls_are_scanned_for_credentials():
+    exchange = OAuthTokenExchangeConfig(
+        client_id="c",
+        authorization_uri="https://u:URL-PASS-0123@idp.example.com/auth",
+        token_uri="https://idp.example.com/token?api_key=URL-KEY-0123",
+    )
+    config = VIPConfig(connect=ConnectConfig(oauth_token_exchange=exchange))
+    values = {value for _, value in secret_values(config)}
+    assert {"URL-PASS-0123", "URL-KEY-0123"} <= values
+
+
 def test_each_part_of_a_url_has_its_own_label():
     conn = "postgresql://appuser@db.example.com:5432/app?sslmode=require&password=PG-PASS-0123"
     config = VIPConfig(

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -400,24 +401,36 @@ class ConnectClient(BaseClient):
         resp = self._client.patch(f"/v1/content/{guid}/environment", json=body)
         self._raise_with_detail(resp)
 
-    def cleanup_oauth_integrations(self, name_prefix: str) -> int:
-        """Delete every OAuth integration whose name starts with *name_prefix*.
+    def cleanup_oauth_integrations(self, name_prefix: str, *, older_than_seconds: float) -> int:
+        """Delete stale OAuth integrations whose name starts with *name_prefix*.
 
-        Never raises: this is a best-effort sweep for integrations a killed run left
-        behind. Returns the number deleted.
+        Only integrations created more than *older_than_seconds* ago are removed, so a
+        run that is still using a younger one is left alone. An integration without a
+        parseable ``created_time`` is never deleted. Never raises: this is a best-effort
+        sweep for integrations a killed run left behind. Returns the number deleted.
         """
         deleted = 0
         try:
             integrations = self.list_oauth_integrations()
         except httpx.HTTPError:
             return 0
+        now = datetime.now(UTC)
         for item in integrations:
-            if str(item.get("name") or "").startswith(name_prefix):
-                try:
-                    self.delete_oauth_integration(item["guid"])
-                    deleted += 1
-                except httpx.HTTPError:
-                    continue
+            if not str(item.get("name") or "").startswith(name_prefix):
+                continue
+            try:
+                created = datetime.fromisoformat(str(item["created_time"]))
+            except (KeyError, ValueError):
+                continue
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=UTC)
+            if (now - created).total_seconds() < older_than_seconds:
+                continue
+            try:
+                self.delete_oauth_integration(item["guid"])
+                deleted += 1
+            except httpx.HTTPError:
+                continue
         return deleted
 
     # -- Tags ---------------------------------------------------------------

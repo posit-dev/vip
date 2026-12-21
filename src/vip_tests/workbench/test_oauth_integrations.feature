@@ -1,4 +1,4 @@
-@requires_workbench @if_applicable
+@workbench @if_applicable @api_auth
 Feature: Workbench OAuth integrations
   As a Posit Team administrator
   I want to know whether the OAuth integrations I configured on Workbench work
