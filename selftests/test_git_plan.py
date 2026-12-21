@@ -10,9 +10,26 @@ import pytest
 from vip_tests.workbench import git_plan
 
 
-def test_parse_reads_one_line_per_stage_and_normalizes_non_breaking_spaces():
-    out = "noise\n@@VIP:config:0:\n@@VIP:push:1:remote:\xa0denied|more\n@@VIP:bad:x:y\n"
+def _line(*entries: str) -> str:
+    return "@@VIP:" + ";;".join(entries) + ";;@@END"
+
+
+def test_parse_reads_the_one_result_line_and_normalizes_non_breaking_spaces():
+    out = "noise\n" + _line("config:0:", "push:1:remote:\xa0denied|more")
     assert git_plan.parse_stages(out) == {"config": (0, ""), "push": (1, "remote: denied|more")}
+
+
+def test_parse_survives_a_console_wrapping_the_line_and_dropped_noise_around_it():
+    line = _line("config:0:", "branch:0:", "ls-remote:0:abc_refs/heads/vip-1")
+    wrapped = "echo\n" + line[:12] + "\n" + line[12:30] + "\r\n" + line[30:] + "\nVIP_DONE_x:0"
+    assert git_plan.parse_stages(wrapped)["ls-remote"] == (0, "abc_refs/heads/vip-1")
+
+
+def test_parse_uses_the_last_result_line_and_ignores_an_unterminated_one():
+    out = _line("config:1:old") + "\n" + _line("config:0:new")
+    assert git_plan.parse_stages(out) == {"config": (0, "new")}
+    assert git_plan.parse_stages("@@VIP:config:0:") == {}
+    assert git_plan.parse_stages("nothing here") == {}
 
 
 def test_first_failure_reports_the_stage_exit_code_and_tail():
@@ -27,6 +44,14 @@ def test_first_failure_reports_the_stage_exit_code_and_tail():
 def test_first_failure_reports_a_stage_that_never_reported():
     results = {"config": (0, ""), "branch": (0, "")}
     assert "'file' did not report" in git_plan.first_failure(results)
+    assert "result line was missing" in git_plan.first_failure({})
+
+
+def test_the_clone_stage_is_required_only_when_the_plan_has_one():
+    results = dict.fromkeys(git_plan.STAGES, (0, ""))
+    del results["clone"]
+    assert git_plan.first_failure(results) is None
+    assert "'clone' did not report" in git_plan.first_failure(results, with_clone=True)
 
 
 def test_a_failed_delete_does_not_fail_the_scenario():
@@ -38,7 +63,7 @@ def test_a_failed_delete_does_not_fail_the_scenario():
 def test_plan_is_one_line_with_stages_in_order():
     plan = git_plan.build_push_plan("/tmp/w/r", "vip-1", "https://x:t@h/r.git", 7)
     assert "\n" not in plan
-    positions = [plan.index(f"{git_plan.MARKER}{n}:") for n in git_plan.STAGES]
+    positions = [plan.index(f'res="${{res}}{n}:') for n in git_plan.STAGES if n != "clone"]
     assert positions == sorted(positions)
 
 
@@ -97,3 +122,23 @@ class TestPlanInARealShell:
         assert "ls-remote" not in results
         assert "delete" not in results
         assert git_plan.first_failure(results).startswith("stage 'push' exited with status")
+
+    def test_the_clone_stage_runs_first_and_a_failing_clone_stops_the_rest(self, tmp_path):
+        remote, _ = self._repo(tmp_path)
+        target = tmp_path / "fresh"
+        ok = git_plan.build_push_plan(
+            str(target / "remote"),
+            "vip-1",
+            str(remote),
+            1,
+            clone_command=f"mkdir -p {target} && cd {target} && git clone -q {remote}",
+        )
+        done = self._run(ok)
+        assert done["clone"][0] == 0
+        assert git_plan.first_failure(done, with_clone=True) is None
+        bad = git_plan.build_push_plan(
+            str(tmp_path / "x"), "vip-1", str(remote), 1, clone_command="false"
+        )
+        failed = self._run(bad)
+        assert git_plan.first_failure(failed, with_clone=True).startswith("stage 'clone'")
+        assert set(failed) == {"clone"}
