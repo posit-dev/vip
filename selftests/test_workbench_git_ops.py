@@ -289,3 +289,20 @@ class TestGitConfigSupportsPushingSkipMessage:
         )
         # Should not raise/skip.
         git_ops.git_config_supports_pushing(git_cfg, {})
+
+
+def test_the_positron_push_runs_through_the_r_console_and_other_ides_use_the_terminal(monkeypatch):
+    seen: list[str] = []
+    out = "@@VIP:" + "".join(f"{n}:0:ok;;" for n in git_ops_plan.STAGES) + "@@END"
+
+    monkeypatch.setattr(
+        git_ops, "terminal_run", lambda page, cmd, **kw: seen.append("terminal") or out
+    )
+    monkeypatch.setattr(
+        git_ops, "positron_shell_run", lambda page, cmd, **kw: seen.append("r-console") or out
+    )
+    cfg = _FakeGitCfg("https://git.example.com/vip/repo.git", "tok")
+    for ide in ("Positron", "RStudio", "VS Code"):
+        ctx = {"clone_dir": "/tmp/x/repo", "branch": "vip-1", "stamp": 1, "ide": ide}
+        git_ops._do_push(object(), ctx, cfg, "r", {"pending": []})  # type: ignore[arg-type]
+    assert seen == ["r-console", "terminal", "terminal"]

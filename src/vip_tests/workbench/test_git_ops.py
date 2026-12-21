@@ -35,7 +35,13 @@ from vip_tests.workbench.conftest import (
     unique_session_name,
     workbench_login,
 )
-from vip_tests.workbench.exec import ExecError, ensure_positron_console, file_exists, terminal_run
+from vip_tests.workbench.exec import (
+    ExecError,
+    ensure_positron_console,
+    file_exists,
+    positron_shell_run,
+    terminal_run,
+)
 from vip_tests.workbench.git_diagnostics import redact, save_terminal_diagnostics
 from vip_tests.workbench.git_plan import build_push_plan, first_failure, parse_stages
 from vip_tests.workbench.naming import current_worker_id
@@ -58,10 +64,10 @@ _TIMEOUT_IDE_READY = int(60_000 * timeout_scale())
 _BRANCH_PREFIX = "vip"
 
 
-def _git_terminal(page: Page, label: str, cmd: str, **kwargs) -> str:
-    """Run *cmd* with ``terminal_run``; on an ExecError save a page snapshot, then re-raise."""
+def _git_terminal(page: Page, label: str, cmd: str, *, runner=None, **kwargs) -> str:
+    """Run *cmd* with ``terminal_run`` or *runner*; on ExecError snapshot the page, re-raise."""
     try:
-        return terminal_run(page, cmd, **kwargs)
+        return (runner or terminal_run)(page, cmd, **kwargs)
     except ExecError as exc:
         save_terminal_diagnostics(page, label, cmd, str(exc))
         raise
@@ -473,8 +479,16 @@ def _do_push(
     # Registered first: if the push lands but a later stage or the readback fails, the
     # session-level safety net still deletes the branch.
     _wb_git_cleanup_state["pending"].append((auth_url, branch))
+    # Positron's integrated terminal intermittently drops typed lines, so its push runs the same
+    # plan through the R console instead.
+    runner = positron_shell_run if git_session_ctx.get("ide") == "Positron" else None
     output = _git_terminal(
-        page, "push", plan, timeout=_TIMEOUT_GIT_NETWORK, readback_lang=readback_lang
+        page,
+        "push",
+        plan,
+        runner=runner,
+        timeout=_TIMEOUT_GIT_NETWORK,
+        readback_lang=readback_lang,
     )
     results = parse_stages(output)
     git_session_ctx["stages"] = results
