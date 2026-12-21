@@ -542,15 +542,19 @@ _TIMEOUT_PROJECT_OPEN = int(180_000 * timeout_scale())
 
 @when("I create a branch that tracks the remote in the RStudio terminal")
 def tracked_branch_rstudio(page: Page, git_session_ctx: dict, _wb_git_cleanup_state: dict):
-    """Branch from the clone and push it with upstream set, so the pane's Push has a target."""
+    """Clone if still deferred, then branch and push with upstream set for the pane's Push."""
     clone_dir = git_session_ctx["clone_dir"]
     branch = _make_branch_name()
     git_session_ctx["branch"] = branch
     q_clone_dir = shlex.quote(clone_dir)
     q_branch = shlex.quote(branch)
+    # A scenario that supports pushing defers its clone to the first command that needs it.
+    clone_command = git_session_ctx.pop("clone_command", None)
+    clone_prefix = f"{clone_command} && " if clone_command else ""
     terminal_run(
         page,
-        f"cd {q_clone_dir} && git config user.email vip@posit.co && git config user.name VIP && "
+        f"{clone_prefix}cd {q_clone_dir} && git config user.email vip@posit.co && "
+        f"git config user.name VIP && "
         f"git checkout -b {q_branch} && GIT_TERMINAL_PROMPT=0 git push -u origin {q_branch}",
         timeout=_TIMEOUT_GIT_NETWORK,
         readback_lang="r",
