@@ -1,0 +1,203 @@
+"""RStudio Git pane and Review Changes window.
+
+The pane selectors are element IDs assigned by the RStudio client. The Review
+Changes window is a separate browser window with no element IDs, so
+``ReviewChangesWindow`` drives it by role and accessible name, and every locator
+it uses is defined in that class: a selector fix touches one place.
+
+None of this has been validated against a live Workbench yet. The first run on a
+licensed deployment saves a screenshot, the page HTML and an accessibility
+snapshot of each open window (see ``capture_on_failure``) so the real names can
+be read off and corrected here.
+
+The Git pane only exists when the session was started inside a project that is a
+Git repository; changing the working directory of a running session does not
+create it. ``open_project_expr`` and ``wait_for_git_pane`` cover opening the
+clone as a project, which restarts the R session.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from playwright.sync_api import Page, expect
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+DIAGNOSTICS_DIR = Path("git-pane-diagnostics")
+
+# A progress dialog that reports one of these never completed the Git command.
+_FAILURE_MARKERS = ("fatal:", "error:", "rejected", "authentication failed")
+
+
+class RStudioGitPane:
+    """Selectors for the Git tab of the RStudio IDE."""
+
+    GIT_TAB = "#rstudio_workbench_tab_git"
+    GIT_PANEL = "#rstudio_workbench_panel_git"
+    DIFF_BUTTON = "#rstudio_tb_vcsdiff"
+    COMMIT_BUTTON = "#rstudio_tb_vcscommit"
+    REFRESH_BUTTON = "#rstudio_tb_git_refresh"
+
+    # Confirmation shown when RStudio has to end the current R session to switch project.
+    SWITCH_PROJECT_CONFIRM = "#rstudio_dlg_yes, button:text-is('Yes')"
+
+
+def open_project_expr(path: str) -> str:
+    """Return the R expression that opens *path* as an RStudio project.
+
+    Never saving the workspace keeps the restart from stopping on a save prompt.
+    RStudio creates an ``.Rproj`` file in *path* when it has none. The call only
+    requests the switch; the session restarts after it returns.
+    """
+    escaped = path.replace("\\", "\\\\").replace('"', '\\"')
+    return (
+        "invisible(.rs.api.writeRStudioPreference('save_workspace', 'never')); "
+        f'invisible(.rs.api.openProject("{escaped}"))'
+    )
+
+
+def wait_for_git_pane(page: Page, timeout: int) -> None:
+    """Wait for the Git tab, which appears once the restarted session has the project.
+
+    Confirms a project-switch prompt if RStudio shows one while waiting.
+    """
+    tab = page.locator(RStudioGitPane.GIT_TAB)
+    confirm = page.locator(RStudioGitPane.SWITCH_PROJECT_CONFIRM)
+    deadline = time.monotonic() + timeout / 1000
+    while time.monotonic() < deadline:
+        try:
+            if tab.is_visible():
+                return
+            if confirm.count() and confirm.first.is_visible():
+                confirm.first.click(timeout=2_000)
+        except PlaywrightTimeoutError:
+            pass
+        except Exception:  # noqa: BLE001 - the IDE reloads mid-poll; keep polling
+            pass
+        page.wait_for_timeout(1_000)
+    raise AssertionError(
+        f"The RStudio Git tab ({RStudioGitPane.GIT_TAB}) did not appear within {timeout} ms "
+        "of opening the clone as a project. Either the project did not open (the session "
+        "did not restart) or this build uses a different ID for the tab."
+    )
+
+
+class ReviewChangesWindow:
+    """The Review Changes window RStudio opens from the Git pane's Commit button."""
+
+    def __init__(self, window: Page) -> None:
+        self.window = window
+
+    @classmethod
+    def open(cls, page: Page, timeout: int) -> ReviewChangesWindow:
+        """Click Commit in the Git pane and return the window it opens."""
+        with page.context.expect_page(timeout=timeout) as opened:
+            page.locator(RStudioGitPane.COMMIT_BUTTON).click(timeout=timeout)
+        window = opened.value
+        window.wait_for_load_state("domcontentloaded", timeout=timeout)
+        return cls(window)
+
+    # Locators: every role and name this window is driven by.
+
+    @property
+    def changed_files(self):
+        return self.window.get_by_role("row")
+
+    @property
+    def stage_button(self):
+        return self.window.get_by_role("button", name="Stage", exact=True)
+
+    @property
+    def commit_message(self):
+        return self.window.get_by_label("Commit message")
+
+    @property
+    def commit_button(self):
+        return self.window.get_by_role("button", name="Commit", exact=True)
+
+    @property
+    def push_button(self):
+        return self.window.get_by_role("button", name="Push", exact=True)
+
+    @property
+    def progress_dialog(self):
+        return self.window.get_by_role("dialog")
+
+    @property
+    def close_button(self):
+        return self.progress_dialog.get_by_role("button", name="Close", exact=True)
+
+    # Actions
+
+    def stage_all(self, timeout: int) -> None:
+        """Select every changed file and stage the selection."""
+        expect(self.changed_files.first).to_be_visible(timeout=timeout)
+        self.changed_files.first.click(timeout=timeout)
+        self.window.keyboard.press("ControlOrMeta+A")
+        self.stage_button.click(timeout=timeout)
+
+    def commit(self, message: str, timeout: int) -> str:
+        """Commit the staged files with *message*; return the progress output."""
+        self.commit_message.fill(message, timeout=timeout)
+        self.commit_button.click(timeout=timeout)
+        return self._finish_progress(timeout)
+
+    def push(self, timeout: int) -> str:
+        """Push the current branch; return the progress output."""
+        self.push_button.click(timeout=timeout)
+        return self._finish_progress(timeout)
+
+    def _finish_progress(self, timeout: int) -> str:
+        """Wait for the progress dialog to finish, close it and return its text."""
+        expect(self.close_button).to_be_enabled(timeout=timeout)
+        output = self.progress_dialog.inner_text(timeout=timeout)
+        lowered = output.lower()
+        failed = [m for m in _FAILURE_MARKERS if m in lowered]
+        if failed:
+            raise AssertionError(f"The Git command reported {failed}. Output: {output!r}")
+        self.close_button.click(timeout=timeout)
+        return output
+
+
+@contextmanager
+def capture_on_failure(page: Page, label: str, directory: Path | None = None) -> Iterator[None]:
+    """Save a screenshot, HTML and accessibility snapshot of every open window on failure.
+
+    The files go to *directory* (default ``git-pane-diagnostics/``) and the
+    accessibility snapshots are repeated in the raised message, so the CI log
+    alone shows the real roles and names. The original exception is re-raised as
+    an ``AssertionError`` chained from it.
+    """
+    try:
+        yield
+    except Exception as exc:
+        raise AssertionError(
+            f"{label} failed: {exc!r}\n{_save_diagnostics(page, label, directory)}"
+        ) from exc
+
+
+def _save_diagnostics(page: Page, label: str, directory: Path | None) -> str:
+    target = directory if directory is not None else DIAGNOSTICS_DIR
+    target.mkdir(parents=True, exist_ok=True)
+    stamp = f"{label.replace(' ', '-')}-{time.time_ns()}"
+    lines = [f"Diagnostics saved under {target}:"]
+    try:
+        windows = list(page.context.pages)
+    except Exception as exc:  # noqa: BLE001
+        return f"Diagnostics unavailable: {exc!r}"
+    for index, window in enumerate(windows):
+        base = target / f"{stamp}-window{index}"
+        try:
+            window.screenshot(path=str(base.with_suffix(".png")), full_page=True)
+            base.with_suffix(".html").write_text(window.content(), encoding="utf-8")
+            snapshot = window.locator("body").aria_snapshot()
+            base.with_suffix(".aria.txt").write_text(snapshot, encoding="utf-8")
+            lines.append(
+                f"window {index} ({window.url}) accessibility snapshot:\n{snapshot[:4000]}"
+            )
+        except Exception as exc:  # noqa: BLE001
+            lines.append(f"window {index} could not be captured: {exc!r}")
+    return "\n".join(lines)

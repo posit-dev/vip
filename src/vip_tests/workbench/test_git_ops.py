@@ -1,7 +1,8 @@
 """Step definitions for Workbench Git operations tests.
 
 Tests cover terminal-based Git operations (clone, branch, commit, push) in
-RStudio, VS Code, and Positron sessions.
+RStudio, VS Code, and Positron sessions, plus a commit and push driven through
+the RStudio Git pane.
 
 Clone scenarios run out-of-the-box against a default public repo (auth_method
 "none", no token) when [workbench.git_test] is absent from vip.toml.  Push
@@ -35,9 +36,21 @@ from vip_tests.workbench.conftest import (
     unique_session_name,
     workbench_login,
 )
-from vip_tests.workbench.exec import ExecError, ensure_positron_console, file_exists, terminal_run
+from vip_tests.workbench.exec import (
+    ExecError,
+    ensure_positron_console,
+    file_exists,
+    rstudio_eval,
+    terminal_run,
+)
 from vip_tests.workbench.naming import current_worker_id
 from vip_tests.workbench.pages import RStudioSession, VSCodeSession
+from vip_tests.workbench.pages.rstudio_git_pane import (
+    ReviewChangesWindow,
+    capture_on_failure,
+    open_project_expr,
+    wait_for_git_pane,
+)
 
 pytestmark = pytest.mark.order(60)
 
@@ -103,6 +116,11 @@ def test_clone_rstudio():
 
 @scenario("test_git_ops.feature", "Create a branch, commit, and push from RStudio terminal")
 def test_push_rstudio():
+    pass
+
+
+@scenario("test_git_ops.feature", "Commit and push using the RStudio Git pane")
+def test_git_pane_rstudio():
     pass
 
 
@@ -515,6 +533,94 @@ def branch_commit_positron(page: Page, git_session_ctx: dict, git_cfg):
 @when("I push the branch from the Positron terminal")
 def push_positron(page: Page, git_session_ctx: dict, git_cfg, _wb_git_cleanup_state: dict):
     _do_push(page, git_session_ctx, git_cfg, "r", _wb_git_cleanup_state)
+
+
+# ---------------------------------------------------------------------------
+# RStudio Git pane steps
+# ---------------------------------------------------------------------------
+
+# Time for the R session to restart into the project and the Git tab to appear.
+_TIMEOUT_PROJECT_OPEN = int(180_000 * timeout_scale())
+
+
+@when("I create a branch that tracks the remote in the RStudio terminal")
+def tracked_branch_rstudio(page: Page, git_session_ctx: dict, _wb_git_cleanup_state: dict):
+    """Branch from the clone and push it with upstream set, so the pane's Push has a target."""
+    clone_dir = git_session_ctx["clone_dir"]
+    branch = _make_branch_name()
+    git_session_ctx["branch"] = branch
+    q_clone_dir = shlex.quote(clone_dir)
+    q_branch = shlex.quote(branch)
+    terminal_run(
+        page,
+        f"cd {q_clone_dir} && git config user.email vip@posit.co && git config user.name VIP && "
+        f"git checkout -b {q_branch} && GIT_TERMINAL_PROMPT=0 git push -u origin {q_branch}",
+        timeout=_TIMEOUT_GIT_NETWORK,
+        readback_lang="r",
+    )
+
+
+@when("I open the cloned repository as an RStudio project")
+def open_clone_as_project(page: Page, git_session_ctx: dict):
+    """Open the clone as a project: the Git pane exists only for a session started in one."""
+    with capture_on_failure(page, "open-project"):
+        rstudio_eval(page, open_project_expr(git_session_ctx["clone_dir"]))
+        wait_for_git_pane(page, _TIMEOUT_PROJECT_OPEN)
+
+
+@when("I add a file to the project in the RStudio session")
+def add_file_in_session(page: Page, git_session_ctx: dict):
+    filename = f"vip_pane_{time.time_ns()}.txt"
+    git_session_ctx["pane_file"] = filename
+    path = f"{git_session_ctx['clone_dir']}/{filename}"
+    with capture_on_failure(page, "add-file"):
+        rstudio_eval(page, f'writeLines("vip git pane test", "{path}")')
+
+
+@when("I commit the file from the RStudio Git pane")
+def commit_from_git_pane(page: Page, git_session_ctx: dict):
+    message = f"vip git pane commit {time.time_ns()}"
+    git_session_ctx["pane_message"] = message
+    with capture_on_failure(page, "pane-commit"):
+        window = ReviewChangesWindow.open(page, TIMEOUT_DIALOG)
+        git_session_ctx["review_window"] = window
+        window.stage_all(TIMEOUT_DIALOG)
+        window.commit(message, _TIMEOUT_GIT_NETWORK)
+
+
+@when("I push the commit from the RStudio Git pane")
+def push_from_git_pane(page: Page, git_session_ctx: dict, git_cfg, _wb_git_cleanup_state: dict):
+    with capture_on_failure(page, "pane-push"):
+        git_session_ctx["review_window"].push(_TIMEOUT_GIT_NETWORK)
+    auth_url = _inject_token_into_url(git_cfg.clone_url, git_cfg.token)
+    _wb_git_cleanup_state["pending"].append((auth_url, git_session_ctx["branch"]))
+
+
+@then("the remote branch holds the commit made in the Git pane")
+def remote_has_pane_commit(page: Page, git_session_ctx: dict, git_cfg):
+    clone_dir = shlex.quote(git_session_ctx["clone_dir"])
+    branch = git_session_ctx["branch"]
+    local = terminal_run(
+        page,
+        f"cd {clone_dir} && git log -1 --format='%H %s'",
+        readback_lang="r",
+    ).strip()
+    sha, _, subject = local.partition(" ")
+    assert subject == git_session_ctx["pane_message"], (
+        f"The latest commit in the clone is {subject!r}, not the message committed in the "
+        f"Git pane ({git_session_ctx['pane_message']!r}). Output: {local!r}"
+    )
+    remote = terminal_run(
+        page,
+        f"cd {clone_dir} && GIT_TERMINAL_PROMPT=0 "
+        f"git ls-remote origin refs/heads/{shlex.quote(branch)}",
+        timeout=_TIMEOUT_GIT_NETWORK,
+        readback_lang="r",
+    )
+    assert sha in remote, (
+        f"The remote branch {branch!r} does not point at the Git pane commit {sha}. "
+        f"git ls-remote output: {remote!r}"
+    )
 
 
 # ---------------------------------------------------------------------------

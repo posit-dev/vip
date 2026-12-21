@@ -334,7 +334,12 @@ jobs:
             # Measured outcomes against a bare container, per file:
             #   test_git_ops         6/6 — clones and pushes run against the Git
             #                        server started above (https-token); the push
-            #                        scenarios are checked to pass, not skip, below
+            #                        scenarios are checked to pass, not skip, below.
+            #                        The RStudio Git pane scenario also runs here but
+            #                        is not checked yet: its selectors have not been
+            #                        validated against a live Workbench, and a failure
+            #                        saves screenshots, HTML and accessibility snapshots
+            #                        under git-pane-diagnostics/ in the results artifact
             #   test_session_capacity 1/1
             #   test_jobs            1/2 — no Background Jobs tab in the container
             #   test_runtime_versions 1/1 — file now holds a single scenario,
@@ -449,7 +454,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: workbench-smoke-results-${{ matrix.workbench-version }}
-          path: smoke-results.xml
+          path: |
+            smoke-results.xml
+            git-pane-diagnostics/
 
       # Write a rich job summary with test details and emoji
       - name: Write workflow summary

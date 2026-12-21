@@ -250,6 +250,9 @@ presentations/qa-overview/index_files/
 # Riptide artifacts (cloud-synced)
 .humanlayer/tasks/
 
+# Git pane scenario diagnostics
+/git-pane-diagnostics/
+
 # local dev license files
 /*.lic
 

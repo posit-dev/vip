@@ -1,0 +1,111 @@
+"""Tests for the RStudio Git pane page object."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+from vip_tests.workbench.pages.rstudio_git_pane import (
+    ReviewChangesWindow,
+    RStudioGitPane,
+    capture_on_failure,
+    open_project_expr,
+)
+
+
+class TestSelectors:
+    def test_pane_ids_are_the_client_element_ids(self):
+        assert RStudioGitPane.GIT_TAB == "#rstudio_workbench_tab_git"
+        assert RStudioGitPane.GIT_PANEL == "#rstudio_workbench_panel_git"
+        assert RStudioGitPane.COMMIT_BUTTON == "#rstudio_tb_vcscommit"
+        assert RStudioGitPane.DIFF_BUTTON == "#rstudio_tb_vcsdiff"
+        assert RStudioGitPane.REFRESH_BUTTON == "#rstudio_tb_git_refresh"
+
+
+class TestOpenProjectExpr:
+    def test_opens_the_path_as_a_project(self):
+        expr = open_project_expr("/tmp/vip_git_gw0/vip-git-test")
+        assert '.rs.api.openProject("/tmp/vip_git_gw0/vip-git-test")' in expr
+
+    def test_never_saves_the_workspace_first(self):
+        expr = open_project_expr("/tmp/x")
+        assert expr.index("save_workspace") < expr.index("openProject")
+
+    def test_escapes_quotes_and_backslashes(self):
+        expr = open_project_expr('/tmp/a"b\\c')
+        assert 'openProject("/tmp/a\\"b\\\\c")' in expr
+
+
+class TestReviewChangesWindow:
+    def test_locators_use_roles_and_names(self):
+        window = MagicMock()
+        review = ReviewChangesWindow(window)
+        _ = (review.stage_button, review.commit_button, review.push_button, review.commit_message)
+        window.get_by_role.assert_any_call("button", name="Stage", exact=True)
+        window.get_by_role.assert_any_call("button", name="Commit", exact=True)
+        window.get_by_role.assert_any_call("button", name="Push", exact=True)
+        window.get_by_label.assert_called_with("Commit message")
+
+    @pytest.mark.parametrize(
+        "text", ["fatal: unable to access", "! [rejected] main", "error: failed"]
+    )
+    def test_failed_progress_output_raises(self, text, monkeypatch):
+        review = ReviewChangesWindow(MagicMock())
+        monkeypatch.setattr(
+            "vip_tests.workbench.pages.rstudio_git_pane.expect", lambda _locator: MagicMock()
+        )
+        review.window.get_by_role.return_value.inner_text.return_value = text
+        with pytest.raises(AssertionError, match="Git command reported"):
+            review._finish_progress(1000)
+
+    def test_clean_progress_output_closes_the_dialog(self, monkeypatch):
+        review = ReviewChangesWindow(MagicMock())
+        monkeypatch.setattr(
+            "vip_tests.workbench.pages.rstudio_git_pane.expect", lambda _locator: MagicMock()
+        )
+        dialog = review.window.get_by_role.return_value
+        dialog.inner_text.return_value = "[main abc] vip commit"
+        assert review._finish_progress(1000) == "[main abc] vip commit"
+        dialog.get_by_role.return_value.click.assert_called_once()
+
+
+class TestCaptureOnFailure:
+    def _page(self):
+        window = MagicMock()
+        window.url = "https://example.com/popup"
+        window.content.return_value = "<html></html>"
+        window.locator.return_value.aria_snapshot.return_value = "- button 'Commit'"
+        page = MagicMock()
+        page.context.pages = [window]
+        return page, window
+
+    def test_passes_through_without_error(self, tmp_path: Path):
+        page, _ = self._page()
+        with capture_on_failure(page, "step", tmp_path):
+            pass
+        assert list(tmp_path.iterdir()) == []
+
+    def test_failure_saves_files_and_reports_the_snapshot(self, tmp_path: Path):
+        page, window = self._page()
+        with (
+            pytest.raises(AssertionError) as caught,
+            capture_on_failure(page, "pane commit", tmp_path),
+        ):
+            raise RuntimeError("boom")
+        assert "button 'Commit'" in str(caught.value)
+        assert "boom" in str(caught.value)
+        assert isinstance(caught.value.__cause__, RuntimeError)
+        suffixes = sorted(p.name.split("window0")[1] for p in tmp_path.iterdir())
+        assert suffixes == [".aria.txt", ".html"]
+        window.screenshot.assert_called_once()
+
+    def test_capture_errors_do_not_hide_the_failure(self, tmp_path: Path):
+        page, window = self._page()
+        window.screenshot.side_effect = RuntimeError("page closed")
+        with (
+            pytest.raises(AssertionError, match="boom"),
+            capture_on_failure(page, "step", tmp_path),
+        ):
+            raise RuntimeError("boom")
