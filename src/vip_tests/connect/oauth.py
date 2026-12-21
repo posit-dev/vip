@@ -45,6 +45,9 @@ def _ssl_context():
     context = ssl.create_default_context()
     if os.path.exists(_CA_FILE):
         context.load_verify_locations(cafile=_CA_FILE)
+        # Python 3.13 rejects a CA certificate without a keyUsage extension, which private
+        # test CAs often lack. Trust the CA VIP was given rather than its extensions.
+        context.verify_flags &= ~ssl.VERIFY_X509_STRICT
     return context
 
 
