@@ -19,9 +19,11 @@ import pytest
 
 from vip_tests.helpers import (
     _extract_host_port,
+    is_pdf,
     pm_url_in_log_lines,
     pm_url_matches_repo_urls,
     rejected_plaintext_on_tls,
+    tex_not_installed,
 )
 from vip_tests.workbench.conftest import extract_repo_urls
 
@@ -169,3 +171,22 @@ def test_rejected_plaintext_on_tls_requires_a_400():
 )
 def test_extract_host_port(connection_string, expected):
     assert _extract_host_port(connection_string, "postgres") == expected
+
+
+def test_is_pdf_accepts_a_pdf_with_content():
+    assert is_pdf(b"%PDF-1.7\n1 0 obj\n")
+
+
+@pytest.mark.parametrize("body", [b"", b"%PDF-", b"<!DOCTYPE html><html></html>", b"x%PDF-1.7"])
+def test_is_pdf_rejects_empty_header_only_and_non_pdf(body):
+    assert not is_pdf(body)
+
+
+def test_tex_not_installed_matches_quartos_no_tex_message():
+    log = "ERROR: No TeX installation was detected.\n\nPlease run 'quarto install tinytex'."
+    assert tex_not_installed(log)
+
+
+def test_tex_not_installed_ignores_a_lualatex_cache_failure():
+    log = 'luaotfload | load : system : no writeable cache path, quiting".'
+    assert not tex_not_installed(log)
