@@ -384,6 +384,31 @@ jobs:
           VIP_TEST_USERNAME_PER_WORKER: "1"
           WORKERS: ${{ steps.workers.outputs.count }}
 
+      # terminal_run puts the command it ran into a failure message, and a push failure
+      # carries the token-bearing URL, which ends up in the JUnit report. ::add-mask::
+      # only covers the log, so scrub the report before anything reads or uploads it;
+      # if that fails, the upload below is skipped.
+      - name: Redact the Git token from the test results
+        id: redact
+        if: ${{ always() && env.SUITE == 'full' }}
+        env:
+          GIT_TOKEN: ${{ steps.gitserver.outputs.GIT_TOKEN }}
+        run: |
+          python3 - << 'PY'
+          import os
+          import pathlib
+          import sys
+
+          token = os.environ["GIT_TOKEN"]
+          if not token:
+              sys.exit("no Git token to redact; the Git server step did not produce one")
+          path = pathlib.Path("smoke-results.xml")
+          text = path.read_text(encoding="utf-8")
+          path.write_text(text.replace(token, "***"), encoding="utf-8")
+          if token in path.read_text(encoding="utf-8"):
+              sys.exit("the Git token is still in smoke-results.xml")
+          PY
+
       # A skip would leave the job green, so assert the three push scenarios really ran.
       - name: Require the Git push scenarios to pass
         if: ${{ !cancelled() && env.SUITE == 'full' }}
@@ -432,7 +457,7 @@ jobs:
       # was found.
       - name: Upload test results
         id: upload-results
-        if: always()
+        if: ${{ always() && (env.SUITE != 'full' || steps.redact.outcome == 'success') }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -453,7 +478,9 @@ jobs:
 
       - name: Stop Git server
         if: ${{ always() && env.SUITE == 'full' }}
-        run: bash scripts/ci/git-server.sh down
+        env:
+          CID: ${{ steps.workbench.outputs.CONTAINER_ID }}
+        run: bash scripts/ci/git-server.sh down "${CID}"
 
       # Stop and remove the Workbench container
       - name: Stop Workbench

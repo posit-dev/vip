@@ -4,22 +4,25 @@
 # any outside account or secret.
 #
 #   git-server.sh up <workbench-container>   start the server, seed it, print KEY=value lines
-#   git-server.sh down                       remove the server, its network and its scratch files
+#   git-server.sh down [<workbench-container>]
+#                                            remove the server and its network; with the
+#                                            container, also undo what `up` did to it
 #
 # `up` generates a self-signed certificate for $GIT_HOST, starts Gitea on a private
 # Docker network, joins the Workbench container to that network under that name,
-# adds the certificate to the Workbench container's trust store, then creates a
+# adds the certificate to the Workbench container's trust store (`down` with the
+# container takes both back out), then creates a
 # user, an access token and an empty repository. The output is, one per line:
 #   GIT_CLONE_URL=https://git.vip.test:3000/vip/vip-git-test.git
 #   GIT_TOKEN=<access token>
 # which map to [workbench.git_test] clone_url and VIP_GIT_TOKEN.
 #
-# Override the names with VIP_GIT_NAME (container and network, default vip-git-server)
-# and VIP_GIT_DIR (scratch directory, default /tmp/<name>) to run several side by side.
+# Override the name with VIP_GIT_NAME (container and network, default vip-git-server)
+# to run several side by side. The certificate and key are generated in a private
+# temporary directory that is deleted before `up` returns.
 set -euo pipefail
 
 NAME="${VIP_GIT_NAME:-vip-git-server}"
-SCRATCH="${VIP_GIT_DIR:-/tmp/${NAME}}"
 IMAGE="gitea/gitea:1.24.6"
 GIT_HOST="git.vip.test"
 GIT_PORT=3000
@@ -28,14 +31,20 @@ GIT_REPO="vip-git-test"
 
 up() {
   local workbench="${1:?usage: git-server.sh up <workbench-container>}"
-  local password token
+  local password token scratch
 
-  mkdir -p "${SCRATCH}"
+  # A fresh mode-0700 directory, so no other host user can reach the private key
+  # while it exists; it is deleted as soon as the files are inside the container.
+  scratch=$(mktemp -d)
+  trap "rm -rf '${scratch}'" EXIT
+  # The certs directory is world-readable so Gitea's user can read the copy inside the
+  # container; the mode-0700 parent is what keeps it private on the host.
+  mkdir -m 755 "${scratch}/certs"
   openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
-    -keyout "${SCRATCH}/key.pem" -out "${SCRATCH}/cert.pem" \
+    -keyout "${scratch}/certs/key.pem" -out "${scratch}/certs/cert.pem" \
     -subj "/CN=${GIT_HOST}" -addext "subjectAltName=DNS:${GIT_HOST}" 2>/dev/null
   # Gitea runs as an unprivileged user inside the container and has to read both.
-  chmod 644 "${SCRATCH}/key.pem" "${SCRATCH}/cert.pem"
+  chmod 644 "${scratch}/certs/key.pem" "${scratch}/certs/cert.pem"
 
   docker network create "${NAME}" > /dev/null
   docker create --name "${NAME}" --network "${NAME}" --network-alias "${GIT_HOST}" \
@@ -51,15 +60,18 @@ up() {
     -e GITEA__service__DISABLE_REGISTRATION=true \
     "${IMAGE}" > /dev/null
   # Copied in rather than bind-mounted, so it works with a remote or VM-backed Docker daemon.
-  docker cp "${SCRATCH}" "${NAME}:/certs"
+  docker cp "${scratch}/certs" "${NAME}:/certs"
   docker start "${NAME}" > /dev/null
 
+  # Each probe is capped, so a server that accepts the connection and never answers
+  # cannot stall the loop; at most 60 attempts, about two minutes plus the caps.
   for i in $(seq 1 60); do
-    if docker exec "${NAME}" curl -skf "https://localhost:${GIT_PORT}/api/healthz" > /dev/null 2>&1; then
+    if docker exec "${NAME}" curl -skf --connect-timeout 2 --max-time 5 \
+      "https://localhost:${GIT_PORT}/api/healthz" > /dev/null 2>&1; then
       break
     fi
     if [ "${i}" -eq 60 ]; then
-      echo "Git server did not become healthy within 120 seconds" >&2
+      echo "Git server did not become healthy after ${i} attempts" >&2
       docker logs --tail 50 "${NAME}" >&2 || true
       exit 1
     fi
@@ -74,13 +86,13 @@ up() {
     --username "${GIT_USER}" --token-name vip --scopes all --raw)
 
   # A repository with one commit, so a clone has a branch to check out.
-  docker exec "${NAME}" curl -skf -X POST "https://localhost:${GIT_PORT}/api/v1/user/repos" \
+  docker exec "${NAME}" curl -skf --max-time 30 -X POST "https://localhost:${GIT_PORT}/api/v1/user/repos" \
     -H "Authorization: token ${token}" -H "Content-Type: application/json" \
     -d "{\"name\":\"${GIT_REPO}\",\"auto_init\":true,\"default_branch\":\"main\",\"private\":true}" > /dev/null
 
   # Reach the server by name from the Workbench container and trust its certificate.
   docker network connect "${NAME}" "${workbench}"
-  docker cp "${SCRATCH}/cert.pem" "${workbench}:/usr/local/share/ca-certificates/${NAME}.crt"
+  docker cp "${scratch}/certs/cert.pem" "${workbench}:/usr/local/share/ca-certificates/${NAME}.crt"
   docker exec "${workbench}" update-ca-certificates > /dev/null
 
   echo "GIT_CLONE_URL=https://${GIT_HOST}:${GIT_PORT}/${GIT_USER}/${GIT_REPO}.git"
@@ -88,13 +100,18 @@ up() {
 }
 
 down() {
+  local workbench="${1:-}"
+  if [ -n "${workbench}" ]; then
+    docker exec "${workbench}" rm -f "/usr/local/share/ca-certificates/${NAME}.crt" > /dev/null 2>&1 || true
+    docker exec "${workbench}" update-ca-certificates --fresh > /dev/null 2>&1 || true
+    docker network disconnect -f "${NAME}" "${workbench}" > /dev/null 2>&1 || true
+  fi
   docker rm -f "${NAME}" > /dev/null 2>&1 || true
   docker network rm "${NAME}" > /dev/null 2>&1 || true
-  rm -rf "${SCRATCH}"
 }
 
 case "${1:-}" in
   up) shift; up "$@" ;;
-  down) down ;;
-  *) echo "usage: git-server.sh up <workbench-container> | down" >&2; exit 2 ;;
+  down) shift; down "$@" ;;
+  *) echo "usage: git-server.sh up <workbench-container> | down [<workbench-container>]" >&2; exit 2 ;;
 esac

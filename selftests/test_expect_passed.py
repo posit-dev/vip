@@ -18,6 +18,10 @@ _REPORT = """<testsuites><testsuite>
 <failure message="boom"/></testcase>
 <testcase classname="g" name="test_push_errored[chromium]"><error message="setup"/></testcase>
 <testcase classname="g" name="test_clone_rstudio[chromium]@workbench_git_ops"/>
+<testcase classname="g" name="test_push_rstudio_extra[chromium]"/>
+<testcase classname="g" name="test_dup[chromium]"/>
+<testcase classname="h" name="test_dup[chromium]"/>
+<testcase classname="g" name="test_bare"/>
 </testsuite></testsuites>"""
 
 
@@ -55,3 +59,20 @@ def test_usage_error_without_names(tmp_path, capsys):
     report = tmp_path / "r.xml"
     report.write_text(_REPORT, encoding="utf-8")
     assert main([str(report)]) == 2
+
+
+def test_a_longer_name_is_not_a_match(tmp_path, capsys):
+    code, out = _run(tmp_path, capsys, "test_push_rstudio")
+    assert code == 0
+    assert "test_push_rstudio_extra" not in out
+    assert _run(tmp_path, capsys, "test_push_rstud")[0] == 1
+
+
+def test_several_matches_fail(tmp_path, capsys):
+    code, out = _run(tmp_path, capsys, "test_dup")
+    assert code == 1
+    assert "matched 2 test cases" in out
+
+
+def test_a_bare_name_matches(tmp_path, capsys):
+    assert _run(tmp_path, capsys, "test_bare")[0] == 0
