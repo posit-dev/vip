@@ -86,7 +86,7 @@ class TestHeadlessAuthPicksTheWorkbenchLogin:
                 username="user",
                 password="pw",
             )
-        return run.call_args.kwargs
+        return dict(run.call_args.kwargs)
 
     @pytest.mark.parametrize("provider", ["ldap", "password"])
     def test_native_form_providers_sign_in_to_workbench_themselves(self, provider):
