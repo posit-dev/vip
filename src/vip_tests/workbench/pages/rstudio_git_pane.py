@@ -18,6 +18,8 @@ clone as a project, which restarts the R session.
 from __future__ import annotations
 
 import os
+import re
+import shlex
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -56,6 +58,41 @@ def select_git_tab(page: Page, timeout: int) -> None:
     """Select the Git tab; its toolbar is not rendered while another tab of the pane is active."""
     page.locator(RStudioGitPane.GIT_TAB).click(timeout=timeout)
     expect(page.locator(RStudioGitPane.GIT_PANEL)).to_be_visible(timeout=timeout)
+
+
+TOKEN_FILE = ".git/vip-git-token"
+_SAFE_PATH = re.compile(r"^[\w./-]+$")
+
+
+def credential_helper_setup(clone_dir: str, token: str) -> str:
+    """Shell command that gives the clone at *clone_dir* a repo-local credential helper.
+
+    The Git pane runs Git inside the RStudio session, which has no token in its environment, so the
+    helper reads the token from an owner-only file in the clone's ``.git`` directory. Like the push
+    plan, the command takes the token through ``VIP_GIT_TOKEN`` set by a shell builtin, so it is
+    never an argument of a program, and it unsets the variable once the file is written.
+    """
+    if not _SAFE_PATH.match(clone_dir):
+        raise ValueError(f"unsafe clone directory for a credential helper: {clone_dir!r}")
+    helper = (
+        "!f() { echo username=x-token-auth; "
+        f'echo "password=$(cat {clone_dir}/{TOKEN_FILE})"; }}; f'
+    )
+    return (
+        f"cd {clone_dir} && export VIP_GIT_TOKEN={shlex.quote(token)} && "
+        f'(umask 077 && printf %s "$VIP_GIT_TOKEN" > {TOKEN_FILE}) && '
+        "git config --replace-all credential.helper '' && "
+        f"git config --add credential.helper {shlex.quote(helper)} && unset VIP_GIT_TOKEN"
+    )
+
+
+def credential_helper_teardown(clone_dir: str) -> str:
+    """Shell command that removes the helper and token file that the setup created."""
+    if not _SAFE_PATH.match(clone_dir):
+        raise ValueError(f"unsafe clone directory for a credential helper: {clone_dir!r}")
+    return (
+        f"git -C {clone_dir} config --unset-all credential.helper; rm -f {clone_dir}/{TOKEN_FILE}"
+    )
 
 
 def open_project_expr(path: str) -> str:

@@ -51,6 +51,8 @@ from vip_tests.workbench.pages import RStudioSession, VSCodeSession
 from vip_tests.workbench.pages.rstudio_git_pane import (
     ReviewChangesWindow,
     capture_on_failure,
+    credential_helper_setup,
+    credential_helper_teardown,
     open_project_expr,
     save_snapshot,
     wait_for_git_pane,
@@ -575,12 +577,13 @@ def tracked_branch_rstudio(page: Page, git_session_ctx: dict, git_cfg, _wb_git_c
     # Registered before the push so a later failure still leaves the branch to the safety net.
     auth_url = _inject_token_into_url(git_cfg.clone_url, git_cfg.token)
     _wb_git_cleanup_state["pending"].append((auth_url, branch))
-    # The clone of a push scenario carries no credentials, and the Git pane's own push runs in
-    # the session with no token in its environment, so origin gets the token URL.
+    # The clone of a push scenario carries no credentials, and the Git pane's own Git calls run in
+    # the session with no token in its environment, so the clone gets a repo-local helper.
+    setup = credential_helper_setup(clone_dir, git_cfg.token)
     terminal_run(
         page,
-        f"{clone_prefix}cd {q_clone_dir} && git remote set-url origin {shlex.quote(auth_url)} && "
-        f"git config user.email vip@posit.co && git config user.name VIP && "
+        f"{clone_prefix}{setup} && cd {q_clone_dir} && git config user.email vip@posit.co && "
+        f"git config user.name VIP && "
         f"git checkout -b {q_branch} && GIT_TERMINAL_PROMPT=0 git push -u origin {q_branch}",
         timeout=_TIMEOUT_GIT_NETWORK,
         readback_lang="r",
@@ -694,7 +697,8 @@ def _delete_branch_in_session(page: Page, git_session_ctx: dict, readback_lang: 
         _git_terminal(
             page,
             "delete",
-            f"cd {clone_dir} && GIT_TERMINAL_PROMPT=0 git push origin --delete {branch}",
+            f"cd {clone_dir} && GIT_TERMINAL_PROMPT=0 git push origin --delete {branch}; rc=$?; "
+            f"{credential_helper_teardown(git_session_ctx['clone_dir'])}; exit $rc",
             timeout=_TIMEOUT_GIT_NETWORK,
             readback_lang=readback_lang,
         )

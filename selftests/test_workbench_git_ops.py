@@ -161,10 +161,20 @@ class TestGitPaneScenarioCleanup:
         assert len(seen[0]) == 1
         assert seen[0][0][1] == ctx["branch"]
         assert state["pending"] == seen[0]
-        assert (
-            "git remote set-url origin https://x-token-auth:tok@git.example.com/vip/repo.git"
-            in (commands[0])
+        assert "set-url" not in commands[0]
+        assert "x-token-auth:tok@" not in commands[0]
+        assert "credential.helper" in commands[0]
+
+    def test_delete_step_removes_the_helper_and_token_file(self, monkeypatch):
+        calls: list[str] = []
+        monkeypatch.setattr(git_ops, "terminal_run", lambda page, cmd, **k: calls.append(cmd) or "")
+        state = {"pending": [("https://x-token-auth:tok@h/r.git", "vip-1")]}
+        git_ops._delete_remote_branch(
+            object(), self._ctx(), _FakeGitCfg("https://h/r.git", "tok"), "r", state
         )
+        assert "config --unset-all credential.helper" in calls[0]
+        assert "rm -f /tmp/vip_git_gw0/repo/.git/vip-git-token" in calls[0]
+        assert calls[0].rstrip().endswith("exit $rc")
 
     def test_delete_step_deletes_in_session_and_clears_pending_on_success(self, monkeypatch):
         calls: list[str] = []

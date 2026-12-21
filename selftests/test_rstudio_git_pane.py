@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -11,6 +14,8 @@ from vip_tests.workbench.pages.rstudio_git_pane import (
     ReviewChangesWindow,
     RStudioGitPane,
     capture_on_failure,
+    credential_helper_setup,
+    credential_helper_teardown,
     open_project_expr,
 )
 
@@ -27,6 +32,59 @@ class TestSelectors:
         assert RStudioGitPane.COMMIT_BUTTON == "#rstudio_tb_vcscommit"
         assert RStudioGitPane.DIFF_BUTTON == "#rstudio_tb_vcsdiff"
         assert RStudioGitPane.REFRESH_BUTTON == "#rstudio_tb_git_refresh"
+
+
+class TestCredentialHelper:
+    CLONE = "/tmp/vip_git_gw0/vip-git-test"
+
+    def test_setup_keeps_the_token_out_of_every_program_argument(self):
+        cmd = credential_helper_setup(self.CLONE, "sekret123")
+        assert "export VIP_GIT_TOKEN=sekret123" in cmd
+        assert 'printf %s "$VIP_GIT_TOKEN" > .git/vip-git-token' in cmd
+        assert cmd.count("sekret123") == 1
+        assert "x-token-auth:sekret123" not in cmd
+        assert cmd.rstrip().endswith("unset VIP_GIT_TOKEN")
+
+    def test_setup_writes_an_owner_only_file_and_a_repo_local_helper(self):
+        cmd = credential_helper_setup(self.CLONE, "t")
+        assert "umask 077" in cmd
+        assert "git config --replace-all credential.helper ''" in cmd
+        assert f"cat {self.CLONE}/.git/vip-git-token" in cmd
+        assert "--global" not in cmd
+
+    def test_teardown_unsets_the_helper_and_removes_the_file(self):
+        cmd = credential_helper_teardown(self.CLONE)
+        assert f"git -C {self.CLONE} config --unset-all credential.helper" in cmd
+        assert f"rm -f {self.CLONE}/.git/vip-git-token" in cmd
+
+    @pytest.mark.parametrize("path", ["/tmp/a b", "/tmp/a;rm", "/tmp/$(x)"])
+    def test_unsafe_clone_paths_are_refused(self, path):
+        with pytest.raises(ValueError, match="unsafe clone directory"):
+            credential_helper_setup(path, "t")
+        with pytest.raises(ValueError, match="unsafe clone directory"):
+            credential_helper_teardown(path)
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="runs the helper in a POSIX shell")
+    def test_the_helper_prints_the_token_from_the_file(self, tmp_path: Path):
+        clone = tmp_path / "repo"
+        subprocess.run(["git", "init", "-q", str(clone)], check=True)
+        env = {**os.environ, "HOME": str(tmp_path)}
+        setup = credential_helper_setup(str(clone), "sekret123")
+        subprocess.run(["bash", "-c", setup], check=True, env=env)
+        out = subprocess.run(
+            ["git", "-C", str(clone), "credential", "fill"],
+            input="protocol=https\nhost=git.example.com\n\n",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+            env={**env, "GIT_TERMINAL_PROMPT": "0"},
+        ).stdout
+        assert "username=x-token-auth" in out
+        assert "password=sekret123" in out
+        assert oct((clone / ".git" / "vip-git-token").stat().st_mode)[-3:] == "600"
+        subprocess.run(["bash", "-c", credential_helper_teardown(str(clone))], check=True, env=env)
+        assert not (clone / ".git" / "vip-git-token").exists()
 
 
 class TestOpenProjectExpr:
