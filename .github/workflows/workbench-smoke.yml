@@ -336,10 +336,8 @@ jobs:
             # Measured outcomes against a bare container, per file:
             #   test_git_ops         6/6 — clones and pushes run against the Git
             #                        server started above (https-token); the push
-            #                        scenarios are checked to pass, not skip, below.
-            #                        The RStudio Git pane scenario also runs here but
-            #                        is not checked yet: its selectors have not been
-            #                        validated against a live Workbench, and a failure
+            #                        scenarios, and the RStudio Git pane scenario, are
+            #                        checked to pass, not skip, below. A Git pane failure
             #                        saves screenshots, HTML and accessibility snapshots
             #                        under git-pane-diagnostics/ in the results artifact
             #   test_session_capacity 1/1
@@ -439,11 +437,11 @@ jobs:
           PY
 
       # A skip would leave the job green, so assert the three push scenarios really ran.
-      - name: Require the Git push scenarios to pass
+      - name: Require the Git push and Git pane scenarios to pass
         if: ${{ !cancelled() && env.SUITE == 'full' }}
         run: |
           uv run python scripts/ci/expect_passed.py smoke-results.xml \
-            test_push_rstudio test_push_vscode test_push_positron
+            test_push_rstudio test_push_vscode test_push_positron test_git_pane_rstudio
 
       # A check that passes against a broken deployment proves nothing (#625). Rerun
       # the login and reachability checks with a wrong password and an unreachable

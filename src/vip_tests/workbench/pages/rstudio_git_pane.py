@@ -5,10 +5,9 @@ Changes window is a separate browser window with no element IDs, so
 ``ReviewChangesWindow`` drives it by role and accessible name, and every locator
 it uses is defined in that class: a selector fix touches one place.
 
-None of this has been validated against a live Workbench yet. The first run on a
-licensed deployment saves a screenshot, the page HTML and an accessibility
-snapshot of each open window (see ``capture_on_failure``) so the real names can
-be read off and corrected here.
+If a Workbench build changes a name, ``capture_on_failure`` saves a screenshot,
+the page HTML and an accessibility snapshot of each open window, so the new
+names can be read off and corrected here.
 
 The Git pane only exists when the session was started inside a project that is a
 Git repository; changing the working directory of a running session does not
