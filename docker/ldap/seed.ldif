@@ -1,0 +1,36 @@
+# Seed entries for the LDAP sign-in E2E stack (compose.ldap.yml).
+# WARNING: For CI/local testing only -- the passwords below are throwaway
+# values, not production credentials.
+#
+# "vip_test" is the account the E2E run signs in as; its password must stay in
+# sync with VIP_TEST_PASSWORD in compose.ldap.yml. The directory's admin DN
+# (cn=admin,dc=vip,dc=example,dc=com) is the bind account Connect and sssd use
+# to look users up. UID/GID numbers must match docker/workbench/entrypoint-ldap.sh.
+
+dn: ou=people,dc=vip,dc=example,dc=com
+objectClass: organizationalUnit
+ou: people
+
+dn: ou=groups,dc=vip,dc=example,dc=com
+objectClass: organizationalUnit
+ou: groups
+
+dn: cn=vipusers,ou=groups,dc=vip,dc=example,dc=com
+objectClass: posixGroup
+cn: vipusers
+gidNumber: 5501
+memberUid: vip_test
+
+dn: uid=vip_test,ou=people,dc=vip,dc=example,dc=com
+objectClass: inetOrgPerson
+objectClass: posixAccount
+cn: VIP Test
+givenName: VIP
+sn: Test
+uid: vip_test
+mail: vip_test@example.com
+uidNumber: 5001
+gidNumber: 5501
+homeDirectory: /home/vip_test
+loginShell: /bin/bash
+userPassword: vip_test_password

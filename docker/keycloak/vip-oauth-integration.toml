@@ -1,0 +1,15 @@
+# vip.toml fragment for the mock-IdP E2E stack's OAuth integration scenarios.
+# The client is seeded in docker/keycloak/realm-vip.json; its throwaway secret is passed
+# to VIP as VIP_OAUTH_CLIENT_SECRET (see .github/workflows/mock-idp-e2e.yml).
+#
+# The check of the listed integrations runs after the token-exchange scenario in the same
+# session, and the integration that scenario registers lasts until the session ends.
+
+[connect]
+oauth_integrations = ["vip-test-oauth-viewer-exchange"]
+
+[connect.oauth_token_exchange]
+client_id = "vip-oauth-integration"
+authorization_uri = "https://keycloak.vip.test:8443/realms/vip/protocol/openid-connect/auth"
+token_uri = "https://keycloak.vip.test:8443/realms/vip/protocol/openid-connect/token"
+scopes = "openid profile email"

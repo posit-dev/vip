@@ -122,7 +122,13 @@ def test_slow_membership_matches_decision():
     from pathlib import Path
 
     wb = Path(__file__).parent.parent / "src" / "vip_tests" / "workbench"
-    slow = ["test_ide_extensions", "test_jobs", "test_git_ops", "test_publish_to_connect"]
+    slow = [
+        "test_ide_extensions",
+        "test_jobs",
+        "test_git_ops",
+        "test_publish_to_connect",
+        "test_quarto_pdf",
+    ]
     for name in slow:
         text = (wb / f"{name}.feature").read_text(encoding="utf-8")
         assert "@slow" in text, f"{name}.feature should be tagged @slow"
