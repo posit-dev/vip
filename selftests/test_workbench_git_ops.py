@@ -110,6 +110,32 @@ def _clone_prefix(monkeypatch, workdir: Path) -> str:
     return captured["cmd"].split(" && cd ", 1)[0]
 
 
+def test_branch_and_commit_run_as_one_terminal_command(monkeypatch):
+    calls: list[tuple[str, int]] = []
+
+    def fake_terminal_run(page, cmd, timeout=30_000, *, readback_lang="r"):
+        calls.append((cmd, timeout))
+        return ""
+
+    monkeypatch.setattr(git_ops, "terminal_run", fake_terminal_run)
+    ctx = {"clone_dir": "/tmp/vip_git_gw0/repo"}
+
+    branch = git_ops._do_branch_commit(object(), ctx, object(), "python")  # type: ignore[arg-type]
+
+    assert len(calls) == 1
+    cmd, timeout = calls[0]
+    assert ctx["branch"] == branch
+    order = [
+        "cd /tmp/vip_git_gw0/repo",
+        "git config user.email",
+        f"git checkout -b {branch}",
+        "git add .",
+        "git commit",
+    ]
+    assert [cmd.index(part) for part in order] == sorted(cmd.index(part) for part in order)
+    assert timeout > 30_000
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="runs the clone command in a POSIX shell")
 class TestCloneDirGuard:
     """Another user can pre-create the predictable per-worker path; rm -rf must not follow it."""

@@ -1,0 +1,62 @@
+"""Fail unless every named check passed in a JUnit report.
+
+USAGE:
+    uv run python scripts/ci/expect_passed.py REPORT.xml NAME [NAME ...]
+
+A job whose scenarios all skip is green, so a suite that must really run (the Git
+push scenarios, which skip when no writable repository is configured) is checked
+here. Each NAME is matched as a substring of the test case's ``classname::name``,
+so ``test_push_rstudio`` matches ``test_push_rstudio[chromium]@workbench_git_ops``.
+A NAME that matches nothing, or any match that failed, errored or skipped, fails the run.
+"""
+
+from __future__ import annotations
+
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+
+def outcomes(report: Path) -> dict[str, str]:
+    """Map each test case in *report*, as ``classname::name``, to passed, skipped or failed."""
+    result: dict[str, str] = {}
+    for case in ET.parse(report).getroot().iter("testcase"):
+        tags = {child.tag for child in case}
+        if tags & {"failure", "error"}:
+            outcome = "failed"
+        elif "skipped" in tags:
+            outcome = "skipped"
+        else:
+            outcome = "passed"
+        result[f"{case.get('classname', '')}::{case.get('name', '')}"] = outcome
+    return result
+
+
+def problems(found: dict[str, str], expected: list[str]) -> list[str]:
+    """Every expected check that matched nothing or did not pass."""
+    errors = []
+    for name in expected:
+        matches = {case: outcome for case, outcome in found.items() if name in case}
+        if not matches:
+            errors.append(f"{name}: no test case matched, so nothing was checked")
+        for case, outcome in matches.items():
+            if outcome != "passed":
+                errors.append(f"{case}: {outcome}, expected it to pass")
+    return errors
+
+
+def main(argv: list[str]) -> int:
+    """Check the report in *argv[0]* against the names after it; 0 when all passed."""
+    if len(argv) < 2:
+        sys.stderr.write(__doc__ or "")
+        return 2
+    errors = problems(outcomes(Path(argv[0])), argv[1:])
+    for error in errors:
+        sys.stdout.write(f"::error title=Check did not pass::{error}\n")
+    if not errors:
+        sys.stdout.write(f"All {len(argv) - 1} checks passed.\n")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
