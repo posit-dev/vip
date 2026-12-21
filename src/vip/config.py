@@ -140,11 +140,65 @@ class ProductConfig:
 
 
 @dataclass
+class OAuthTokenExchangeConfig:
+    """Configuration for ``[connect.oauth_token_exchange]`` credential-exchange testing.
+
+    Describes the OAuth application VIP registers on Connect as a throwaway custom
+    Viewer integration, so the end-to-end token exchange can run without touching an
+    integration an operator already manages.
+
+    The client secret is never stored in the TOML file: set VIP_OAUTH_CLIENT_SECRET in
+    the environment. Without one the integration is registered as a public client
+    (PKCE only).
+    """
+
+    client_id: str = ""
+    client_secret: str = ""
+    authorization_uri: str = ""
+    token_uri: str = ""
+    scopes: str = "openid"
+
+    def __post_init__(self) -> None:
+        if not self.client_secret:
+            self.client_secret = os.environ.get("VIP_OAUTH_CLIENT_SECRET", "")
+
+    def __repr__(self) -> str:
+        secret_repr = "'***'" if self.client_secret else "''"
+        return (
+            f"OAuthTokenExchangeConfig(client_id={self.client_id!r}, "
+            f"client_secret={secret_repr}, "
+            f"authorization_uri={self.authorization_uri!r}, "
+            f"token_uri={self.token_uri!r}, scopes={self.scopes!r})"
+        )
+
+    @classmethod
+    def from_dict(cls, raw: dict) -> OAuthTokenExchangeConfig:
+        """Build an ``OAuthTokenExchangeConfig`` from a ``[connect.oauth_token_exchange]`` table."""
+        missing = [
+            key for key in ("client_id", "authorization_uri", "token_uri") if not raw.get(key)
+        ]
+        if missing:
+            raise ValueError(
+                f"connect.oauth_token_exchange is missing required field(s): {', '.join(missing)}"
+            )
+        return cls(
+            client_id=raw["client_id"],
+            authorization_uri=raw["authorization_uri"],
+            token_uri=raw["token_uri"],
+            scopes=raw.get("scopes", "openid"),
+        )
+
+
+@dataclass
 class ConnectConfig(ProductConfig):
     """Connect-specific configuration."""
 
     api_key: str = ""
     deploy_timeout: int = 1200
+    # Names of the OAuth integrations the deployment is expected to provide.
+    oauth_integrations: list[str] = field(default_factory=list)
+    # None = skip the end-to-end viewer token-exchange scenario.
+    oauth_token_exchange: OAuthTokenExchangeConfig | None = None
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -157,18 +211,29 @@ class ConnectConfig(ProductConfig):
             f"ConnectConfig(enabled={self.enabled!r}, url={self.url!r}, "
             f"version={self.version!r}, detected_version={self.detected_version!r}, "
             f"api_key={api_key_repr}, "
-            f"deploy_timeout={self.deploy_timeout!r})"
+            f"deploy_timeout={self.deploy_timeout!r}, "
+            f"oauth_integrations={self.oauth_integrations!r}, "
+            f"oauth_token_exchange={self.oauth_token_exchange!r})"
         )
 
     @classmethod
     def from_dict(cls, raw: dict) -> ConnectConfig:
         """Build a ``ConnectConfig`` from a ``[connect]`` vip.toml table."""
+        exchange_raw = raw.get("oauth_token_exchange")
         return cls(
             enabled=raw.get("enabled", True),
             url=raw.get("url", ""),
             version=raw.get("version"),
             api_key=raw.get("api_key", ""),
             deploy_timeout=raw.get("deploy_timeout", 1200),
+            oauth_integrations=_as_str_list(
+                raw.get("oauth_integrations", []), "connect.oauth_integrations"
+            ),
+            oauth_token_exchange=(
+                OAuthTokenExchangeConfig.from_dict(exchange_raw)
+                if exchange_raw is not None
+                else None
+            ),
         )
 
 
@@ -336,6 +401,8 @@ class WorkbenchConfig(ProductConfig):
     # (Chronicle exposes no query API).  That data-collection test is gated by
     # the top-level ``[chronicle] enabled`` flag (VIPConfig.chronicle_enabled).
     chronicle_data_path: str = "/var/lib/rstudio-server/shared-storage/chronicle"
+    # Names of the OAuth integrations (oauth-clients.conf) the deployment is expected to provide.
+    oauth_integrations: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -355,7 +422,8 @@ class WorkbenchConfig(ProductConfig):
             f"idle_grace_seconds={self.idle_grace_seconds!r}, "
             f"extensions={self.extensions!r}, kubernetes={self.kubernetes!r}, "
             f"git_test={self.git_test!r}, "
-            f"chronicle_data_path={self.chronicle_data_path!r})"
+            f"chronicle_data_path={self.chronicle_data_path!r}, "
+            f"oauth_integrations={self.oauth_integrations!r})"
         )
 
     @classmethod
@@ -389,6 +457,9 @@ class WorkbenchConfig(ProductConfig):
             ),
             chronicle_data_path=raw.get(
                 "chronicle_data_path", "/var/lib/rstudio-server/shared-storage/chronicle"
+            ),
+            oauth_integrations=_as_str_list(
+                raw.get("oauth_integrations", []), "workbench.oauth_integrations"
             ),
         )
 

@@ -20,6 +20,9 @@ on:
       - 'src/vip_tests/conftest.py'
       - 'src/vip_tests/connect/test_auth.py'
       - 'src/vip_tests/connect/test_auth.feature'
+      - 'src/vip_tests/connect/oauth.py'
+      - 'src/vip_tests/connect/test_oauth_*'
+      - 'src/vip/clients/connect.py'
       - 'src/vip_tests/workbench/test_auth.py'
       - 'src/vip_tests/workbench/test_auth.feature'
       - 'docker/keycloak/**'
@@ -68,6 +71,9 @@ jobs:
               - 'src/vip_tests/conftest.py'
               - 'src/vip_tests/connect/test_auth.py'
               - 'src/vip_tests/connect/test_auth.feature'
+              - 'src/vip_tests/connect/oauth.py'
+              - 'src/vip_tests/connect/test_oauth_*'
+              - 'src/vip/clients/connect.py'
               - 'src/vip_tests/workbench/test_auth.py'
               - 'src/vip_tests/workbench/test_auth.feature'
               - 'docker/keycloak/**'
@@ -253,6 +259,62 @@ jobs:
               problems += [f"{n}: skipped" for n in matched if cases[n].find("skipped") is not None]
           if problems:
               print("::error::The headless-auth run did not execute its test(s) -- " + "; ".join(problems) + " (see #596)")
+              sys.exit(1)
+          PY
+
+      # Connect OAuth integrations, end to end: VIP registers a custom Viewer integration
+      # backed by the mock Keycloak (client "vip-oauth-integration" in
+      # docker/keycloak/realm-vip.json), deploys a small FastAPI app that asks Connect for the
+      # viewer's access token, signs the test user in to the integration in the browser, and
+      # asserts a token came back. The second scenario then checks the integration it left
+      # registered. The python block below fails the step if either was skipped, because
+      # `vip verify` exits 0 on a skip that is not classified as unproven.
+      - name: Run OAuth integration E2E (Connect)
+        run: |
+          set -o pipefail
+          docker run --rm --network host --user root \
+            -v vip-mock-idp_mock-idp-certs:/certs:ro \
+            -v "${{ github.workspace }}/mock-idp-out:/app/out" \
+            -e VIP_TEST_USERNAME=vip_test \
+            -e VIP_TEST_PASSWORD=vip_test_password \
+            -e VIP_OAUTH_CLIENT_SECRET=vip-oauth-integration-secret \
+            --entrypoint sh \
+            vip-mock-idp-runner:latest \
+            -c '
+              cp /certs/ca.crt /usr/local/share/ca-certificates/vip-mock-idp-ca.crt &&
+              update-ca-certificates &&
+              apt-get update -qq && apt-get install -qq -y libnss3-tools > /dev/null &&
+              mkdir -p "$HOME/.pki/nssdb" &&
+              certutil -d "sql:$HOME/.pki/nssdb" -N --empty-password &&
+              certutil -d "sql:$HOME/.pki/nssdb" -A -t "C,," -n vip-mock-idp-ca -i /certs/ca.crt &&
+              export VIP_TEST_TOTP_SECRET="$(cat /certs/totp-secret.b32)" &&
+              exec uv run vip verify \
+                --config /app/docker/keycloak/vip-oauth-integration.toml \
+                --connect-url https://connect.vip.test:3939 \
+                --ca-bundle /certs/ca.crt \
+                --headless-auth --idp keycloak \
+                --categories connect \
+                --filter "test_oauth_token_exchange or test_oauth_integrations_exist" \
+                --report out/results-oauth.json \
+                -- --junitxml=out/mock-idp-results-oauth.xml --vip-verbose
+            ' 2>&1 | tee mock-idp-out/oauth-integrations.log
+
+          python3 - mock-idp-out/mock-idp-results-oauth.xml test_oauth_token_exchange test_oauth_integrations_exist <<'PY'
+          import sys, xml.etree.ElementTree as ET
+
+          xml_path, *required = sys.argv[1:]
+          cases = {tc.get("name", ""): tc for tc in ET.parse(xml_path).iter("testcase")}
+          problems = []
+          for want in required:
+              matched = [n for n in cases if want in n]
+              if not matched:
+                  problems.append(f"{want}: never collected")
+              problems += [f"{n}: skipped" for n in matched if cases[n].find("skipped") is not None]
+              problems += [
+                  f"{n}: failed" for n in matched if cases[n].find("failure") is not None or cases[n].find("error") is not None
+              ]
+          if problems:
+              print("::error::The OAuth integration run did not pass its test(s) -- " + "; ".join(problems))
               sys.exit(1)
           PY
 

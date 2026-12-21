@@ -327,6 +327,84 @@ class ConnectClient(BaseClient):
         guids = [item.get("guid") for item in self.list_vip_content()]
         return self.cleanup_content(guids)
 
+    # -- OAuth integrations -------------------------------------------------
+
+    def list_oauth_integrations(self) -> list[dict[str, Any]]:
+        """Return every OAuth integration visible to the client's API key.
+
+        Raises :class:`httpx.HTTPStatusError` when the server lacks the feature
+        (404, or 402 when the license tier does not include it).
+        """
+        resp = self._client.get("/v1/oauth/integrations")
+        resp.raise_for_status()
+        return resp.json()
+
+    def create_oauth_integration(
+        self, name: str, config: dict[str, Any], *, template: str = "custom", description: str = ""
+    ) -> dict[str, Any]:
+        """Create an OAuth integration from *template*; needs an administrator key."""
+        payload = {"name": name, "description": description, "template": template, "config": config}
+        resp = self._client.post("/v1/oauth/integrations", json=payload)
+        resp.raise_for_status()
+        return resp.json()
+
+    def delete_oauth_integration(self, guid: str) -> None:
+        """Delete an OAuth integration; an integration that is already gone is not an error."""
+        resp = self._client.delete(f"/v1/oauth/integrations/{guid}")
+        if resp.status_code != 404:
+            resp.raise_for_status()
+
+    def verify_oauth_integration(self, guid: str) -> dict[str, Any]:
+        """Ask Connect to simulate a credential exchange for the integration.
+
+        Returns ``{"status": <HTTP status>, "error": <message or "">}``. No token is
+        returned by the server. A 400 means the integration type does not support it.
+        """
+        resp = self._client.post(f"/v1/oauth/integrations/{guid}/verify")
+        error = ""
+        if resp.status_code >= 400:
+            try:
+                error = str(resp.json().get("error", ""))
+            except ValueError:
+                error = resp.text[:200]
+        return {"status": resp.status_code, "error": error}
+
+    def set_content_oauth_integrations(
+        self, content_guid: str, integration_guids: list[str]
+    ) -> None:
+        """Replace the OAuth integrations associated with a content item."""
+        body = [{"oauth_integration_guid": guid} for guid in integration_guids]
+        resp = self._client.put(
+            f"/v1/content/{content_guid}/oauth/integrations/associations", json=body
+        )
+        resp.raise_for_status()
+
+    def set_content_environment(self, guid: str, variables: dict[str, str]) -> None:
+        """Set environment variables on a content item."""
+        body = [{"name": name, "value": value} for name, value in variables.items()]
+        resp = self._client.patch(f"/v1/content/{guid}/environment", json=body)
+        resp.raise_for_status()
+
+    def cleanup_oauth_integrations(self, name_prefix: str) -> int:
+        """Delete every OAuth integration whose name starts with *name_prefix*.
+
+        Never raises: this is a best-effort sweep for integrations a killed run left
+        behind. Returns the number deleted.
+        """
+        deleted = 0
+        try:
+            integrations = self.list_oauth_integrations()
+        except httpx.HTTPError:
+            return 0
+        for item in integrations:
+            if str(item.get("name") or "").startswith(name_prefix):
+                try:
+                    self.delete_oauth_integration(item["guid"])
+                    deleted += 1
+                except httpx.HTTPError:
+                    continue
+        return deleted
+
     # -- Tags ---------------------------------------------------------------
 
     def _tag_content(self, guid: str, tag_name: str) -> None:

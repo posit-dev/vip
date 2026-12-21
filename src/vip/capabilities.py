@@ -43,6 +43,14 @@ CATALOG: dict[str, Capability] = {
         Capability("workbench.login", "Users can log in to Workbench", "workbench"),
         Capability("connect.email", "Connect sends email", "connect"),
         Capability("connect.chronicle", "Chronicle runs inside Connect", "connect"),
+        Capability(
+            "connect.oauth_integrations", "Connect has the expected OAuth integrations", "connect"
+        ),
+        Capability(
+            "connect.oauth_token_exchange",
+            "Connect delivers a viewer's OAuth access token to content",
+            "connect",
+        ),
         Capability("workbench.chronicle", "Chronicle collects Workbench telemetry", "workbench"),
         Capability("connect.r_versions", "Connect has the expected R versions", "connect"),
         Capability(
@@ -113,6 +121,10 @@ def declared(cfg: VIPConfig) -> list[Capability]:
             ids.append("connect.email")
         if cfg.chronicle_enabled:
             ids.append("connect.chronicle")
+        if cfg.connect.oauth_integrations:
+            ids.append("connect.oauth_integrations")
+        if cfg.connect.oauth_token_exchange is not None:
+            ids.append("connect.oauth_token_exchange")
         if runtimes.r_versions:
             ids.append("connect.r_versions")
         if runtimes.python_versions:

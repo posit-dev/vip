@@ -25,6 +25,7 @@ SECRET_FIELDS = frozenset(
         "package_manager.token",
         "auth.password",
         "data_sources[].connection_string",
+        "connect.oauth_token_exchange.client_secret",
     }
 )
 EXCLUDED_FIELDS = SECRET_FIELDS | frozenset(
@@ -47,6 +48,11 @@ SUMMARIZED_FIELDS = frozenset(
         "connect.url",
         "connect.version",
         "connect.deploy_timeout",
+        "connect.oauth_integrations",
+        "connect.oauth_token_exchange.client_id",
+        "connect.oauth_token_exchange.authorization_uri",
+        "connect.oauth_token_exchange.token_uri",
+        "connect.oauth_token_exchange.scopes",
         "workbench.enabled",
         "workbench.url",
         "workbench.version",
@@ -68,6 +74,7 @@ SUMMARIZED_FIELDS = frozenset(
         "workbench.git_test.clone_url",
         "workbench.git_test.auth_method",
         "workbench.chronicle_data_path",
+        "workbench.oauth_integrations",
         "package_manager.enabled",
         "package_manager.url",
         "package_manager.version",
@@ -118,6 +125,7 @@ SECRET_ENV_VARS = (
     "VIP_PM_TOKEN",
     "VIP_TEST_PASSWORD",
     "VIP_GIT_TOKEN",
+    "VIP_OAUTH_CLIENT_SECRET",
     "VIP_TEST_TOTP_SECRET",
 )
 # httpx reads these when proxy.trust_env is true. They can carry user:pass.
@@ -432,6 +440,9 @@ def secret_values(
     if git is not None:
         pairs.append(("workbench.git_test.token", git.token))
         pairs += url_secrets("workbench.git_test.clone_url", git.clone_url, both_parts=True)
+    exchange = config.connect.oauth_token_exchange
+    if exchange is not None:
+        pairs.append(("connect.oauth_token_exchange.client_secret", exchange.client_secret))
     for ds in config.data_sources:
         pairs += _connection_string_secrets(
             f"data_sources.{ds.name}.connection_string", ds.connection_string
@@ -463,6 +474,7 @@ def build_config_summary(config: VIPConfig) -> dict[str, Any]:
     connect = config.connect
     wb = config.workbench
     git = wb.git_test
+    exchange = connect.oauth_token_exchange
     k8s = wb.kubernetes
     pm = config.package_manager
     perf = config.performance
@@ -476,6 +488,16 @@ def build_config_summary(config: VIPConfig) -> dict[str, Any]:
             "version": connect.version,
             "deploy_timeout": connect.deploy_timeout,
             "api_key_set": bool(connect.api_key),
+            "oauth_integrations": list(connect.oauth_integrations),
+            "oauth_token_exchange": None
+            if exchange is None
+            else {
+                "client_id": exchange.client_id,
+                "authorization_uri": strip_url_userinfo(exchange.authorization_uri),
+                "token_uri": strip_url_userinfo(exchange.token_uri),
+                "scopes": exchange.scopes,
+                "client_secret_set": bool(exchange.client_secret),
+            },
         },
         "workbench": {
             "enabled": wb.enabled,
@@ -509,6 +531,7 @@ def build_config_summary(config: VIPConfig) -> dict[str, Any]:
                 "token_set": bool(git.token),
             },
             "chronicle_data_path": wb.chronicle_data_path,
+            "oauth_integrations": list(wb.oauth_integrations),
         },
         "package_manager": {
             "enabled": pm.enabled,

@@ -60,6 +60,8 @@ AREA_NAMES: dict[str, str] = {
     "test_integration": "Cross-Product Integration",
     "test_login_load_times": "Login Load Times",
     "test_monitoring": "Monitoring & Logging",
+    "test_oauth_exchange": "OAuth Token Exchange",
+    "test_oauth_integrations": "OAuth Integrations",
     "test_package_install_speed": "Package Install Speed",
     "test_packages": "Package Installation",
     "test_private_repos": "Private Repositories",
