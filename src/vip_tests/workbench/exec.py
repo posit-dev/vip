@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 import time
 import uuid
+import weakref
 
 from playwright.sync_api import Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -1253,6 +1254,20 @@ def _ensure_terminal_open(page: Page, timeout: int = 30_000) -> bool:
     return True
 
 
+_TERMINAL_PAGES: weakref.WeakSet = weakref.WeakSet()
+
+
+def _is_first_terminal_command(page: Page) -> bool:
+    """True the first time a page runs a terminal command, and False after that."""
+    try:
+        if page in _TERMINAL_PAGES:
+            return False
+        _TERMINAL_PAGES.add(page)
+    except TypeError:  # a page that cannot be weakly referenced is treated as already used
+        return False
+    return True
+
+
 def _terminal_input_focused(page: Page) -> bool:
     """True when the active element is an integrated-terminal input."""
     try:
@@ -1528,12 +1543,17 @@ def terminal_run(
     ide = _detect_ide(page)
 
     opened = _ensure_terminal_open(page, timeout=timeout)
+    first_command = _is_first_terminal_command(page)
     if ide in ("vscode", "positron"):
         if opened:
             # A just-created terminal's shell is still loading its profile; a line typed
             # before it reads input can be dropped, which shows up as a command that never ran.
             page.wait_for_timeout(_NEW_TERMINAL_SETTLE_MS)
-        _focus_terminal(page, timeout=timeout)
+        if not first_command:
+            # The first command in a session types into the terminal the way it always did; the
+            # palette-driven refocus is for later commands, after a readback has moved focus away.
+            # A first command that still goes missing is caught by the delivery check below.
+            _focus_terminal(page, timeout=timeout)
     terminal_input = _visible_terminal_input(page)
     # _deliver_terminal_line focuses rather than clicks: the xterm textarea only
     # needs keyboard focus to receive input, and a pointer click is intercepted

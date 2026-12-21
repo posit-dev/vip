@@ -1904,3 +1904,30 @@ class TestPositronDeliveryRetry:
         with pytest.raises(exec_mod.ExecError, match="not delivered"):
             exec_mod.terminal_run(MagicMock(), "echo hi", timeout=1_000)
         assert len(delivered) == 2
+
+
+class TestFirstCommandSkipsTheRefocus:
+    def test_only_commands_after_the_first_refocus_the_terminal(self, monkeypatch):
+        monkeypatch.setattr(exec_mod, "_detect_ide", lambda p: "vscode")
+        monkeypatch.setattr(exec_mod, "_ensure_terminal_open", lambda p, timeout=30_000: False)
+        monkeypatch.setattr(exec_mod, "_confirm_vscode_delivery", lambda p, f, window_s=0: None)
+        monkeypatch.setattr(exec_mod.uuid, "uuid4", _FixedUUID)
+        monkeypatch.setattr(exec_mod, "_open_file_in_vscode_editor", lambda *a, **k: None)
+        monkeypatch.setattr(
+            exec_mod, "_read_vscode_editor_text", lambda *a, **k: "VIP_DONE_deadbeef:0"
+        )
+        monkeypatch.setattr(exec_mod, "_close_active_editor", lambda *a, **k: None)
+        refocused = []
+        monkeypatch.setattr(
+            exec_mod, "_focus_terminal", lambda p, timeout=30_000, **kw: refocused.append(1)
+        )
+
+        page = MagicMock()
+        exec_mod.terminal_run(page, "echo one", timeout=1_000)
+        assert refocused == []
+        exec_mod.terminal_run(page, "echo two", timeout=1_000)
+        assert refocused == [1]
+
+        other = MagicMock()
+        exec_mod.terminal_run(other, "echo one", timeout=1_000)
+        assert refocused == [1]
