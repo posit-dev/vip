@@ -28,6 +28,21 @@ Feature: Git operations from Workbench sessions
     Then the pushed branch exists on the remote
     And I delete the pushed branch from the RStudio terminal
 
+  @proves_workbench_git_push
+  Scenario: Commit and push using the RStudio Git pane
+    Given the Git test config is available
+    And the Git test config supports pushing
+    And Workbench is accessible and I am logged in
+    When I launch an RStudio session
+    And I clone the repository in the RStudio terminal
+    And I create a branch that tracks the remote in the RStudio terminal
+    And I open the cloned repository as an RStudio project
+    And I add a file to the project in the RStudio session
+    And I commit the file from the RStudio Git pane
+    And I push the commit from the RStudio Git pane
+    Then the remote branch holds the commit made in the Git pane
+    And I delete the pushed branch from the RStudio terminal
+
   @proves_workbench_git_clone
   Scenario: Clone a Git repository in VS Code terminal
     Given the Git test config is available

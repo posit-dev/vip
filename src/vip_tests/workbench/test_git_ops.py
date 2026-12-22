@@ -1,7 +1,8 @@
 """Step definitions for Workbench Git operations tests.
 
 Tests cover terminal-based Git operations (clone, branch, commit, push) in
-RStudio, VS Code, and Positron sessions.
+RStudio, VS Code, and Positron sessions, plus a commit and push driven through
+the RStudio Git pane.
 
 Clone scenarios run out-of-the-box against a default public repo (auth_method
 "none", no token) when [workbench.git_test] is absent from vip.toml.  Push
@@ -44,6 +45,7 @@ from vip_tests.workbench.exec import (
     ensure_positron_console,
     file_exists,
     positron_shell_run,
+    rstudio_eval,
     terminal_run,
 )
 from vip_tests.workbench.git_diagnostics import (
@@ -61,6 +63,18 @@ from vip_tests.workbench.git_plan import (
 )
 from vip_tests.workbench.naming import current_worker_id
 from vip_tests.workbench.pages import RStudioSession, VSCodeSession
+from vip_tests.workbench.pages.rstudio_git_pane import (
+    READ_SAVE_WORKSPACE_EXPR,
+    ReviewChangesWindow,
+    capture_on_failure,
+    credential_env_setup,
+    credential_helper_setup,
+    credential_helper_teardown,
+    open_project_expr,
+    restore_save_workspace_expr,
+    save_snapshot,
+    wait_for_git_pane,
+)
 
 pytestmark = pytest.mark.order(60)
 
@@ -154,6 +168,11 @@ def test_clone_rstudio():
 
 @scenario("test_git_ops.feature", "Create a branch, commit, and push from RStudio terminal")
 def test_push_rstudio():
+    pass
+
+
+@scenario("test_git_ops.feature", "Commit and push using the RStudio Git pane")
+def test_git_pane_rstudio():
     pass
 
 
@@ -632,6 +651,172 @@ def push_positron(page: Page, git_session_ctx: dict, git_cfg, _wb_git_cleanup_st
 
 
 # ---------------------------------------------------------------------------
+# RStudio Git pane steps
+# ---------------------------------------------------------------------------
+
+# Time for the R session to restart into the project and the Git tab to appear.
+_TIMEOUT_PROJECT_OPEN = int(180_000 * timeout_scale())
+
+
+def _remove_pane_credentials(page: Page, git_session_ctx: dict) -> None:
+    """Remove the repo-local helper and token file if the scenario left them behind."""
+    clone_dir = git_session_ctx.pop("credential_clone", None)
+    url = git_session_ctx.get("credential_url")
+    if not clone_dir or not url:
+        return
+    try:
+        terminal_run(
+            page, credential_helper_teardown(clone_dir, url), timeout=30_000, readback_lang="r"
+        )
+    except Exception:  # noqa: BLE001 - best-effort teardown: the session may already be gone
+        pass
+
+
+def _restore_save_workspace(page: Page, git_session_ctx: dict) -> None:
+    """Put back the ``save_workspace`` preference that opening the project changed."""
+    value = git_session_ctx.get("save_workspace")
+    if value is None:
+        return
+    rstudio_eval(page, restore_save_workspace_expr(value))
+    # Forgotten only once restored, so the finalizer tries again after a failure here.
+    del git_session_ctx["save_workspace"]
+
+
+@pytest.fixture
+def _pane_cleanup(page: Page, git_session_ctx: dict):
+    """Finalizer for what the Git pane scenario leaves behind, run before the page is torn down."""
+    yield
+    try:
+        _restore_save_workspace(page, git_session_ctx)
+    except Exception as exc:  # noqa: BLE001 - best-effort teardown: the session may be gone
+        warn(
+            "Could not restore the RStudio save_workspace preference "
+            f"({git_session_ctx.get('save_workspace')!r}): {type(exc).__name__}"
+        )
+    _remove_pane_credentials(page, git_session_ctx)
+
+
+@when("I create a branch that tracks the remote in the RStudio terminal")
+def tracked_branch_rstudio(
+    page: Page,
+    git_session_ctx: dict,
+    git_cfg,
+    _wb_git_cleanup_state: dict,
+    _pane_cleanup,
+):
+    """Clone if still deferred, then branch and push with upstream set for the pane's Push."""
+    clone_dir = git_session_ctx["clone_dir"]
+    branch = _make_branch_name()
+    git_session_ctx["branch"] = branch
+    q_clone_dir = shlex.quote(clone_dir)
+    q_branch = shlex.quote(branch)
+    # A scenario that supports pushing defers its clone to the first command that needs it.
+    clone_command = git_session_ctx.pop("clone_command", None)
+    # The clone has no credentials of its own, so it reads the token from the environment first.
+    clone_prefix = (
+        f"{credential_env_setup(git_cfg.token, git_cfg.clone_url)}{clone_command} && "
+        if clone_command
+        else ""
+    )
+    # Registered before the push so a later failure still leaves the branch to the safety net.
+    _wb_git_cleanup_state["pending"].append((git_cfg.clone_url, git_cfg.token, branch))
+    # The clone of a push scenario carries no credentials, and the Git pane's own Git calls run in
+    # the session with no token in its environment, so the clone gets a repo-local helper.
+    setup = credential_helper_setup(clone_dir, git_cfg.token, git_cfg.clone_url)
+    # Marked before the command runs, so the finalizer removes the token file even if it fails.
+    git_session_ctx["credential_clone"] = clone_dir
+    git_session_ctx["credential_url"] = git_cfg.clone_url
+    _git_terminal(
+        page,
+        "pane-branch",
+        f"{clone_prefix}{setup} && cd {q_clone_dir} && git config user.email vip@posit.co && "
+        f"git config user.name VIP && "
+        # An empty repository leaves the new branch without a commit, and that cannot be pushed.
+        f"git checkout -b {q_branch} && {{ git rev-parse -q --verify HEAD > /dev/null || "
+        f"git commit -q --allow-empty -m 'vip seed commit'; }} && "
+        f"GIT_TERMINAL_PROMPT=0 git push -u origin {q_branch}",
+        # The command holds a clone and a push.
+        timeout=2 * _TIMEOUT_GIT_NETWORK,
+        readback_lang="r",
+        token=git_cfg.token,
+    )
+
+
+@when("I open the cloned repository as an RStudio project")
+def open_clone_as_project(page: Page, git_session_ctx: dict, git_cfg):
+    """Open the clone as a project: the Git pane exists only for a session started in one."""
+    with capture_on_failure(page, "open-project", token=git_cfg.token):
+        # Remembered before the switch changes it, so the finalizer can restore it on a failure.
+        git_session_ctx["save_workspace"] = rstudio_eval(page, READ_SAVE_WORKSPACE_EXPR)
+        rstudio_eval(page, open_project_expr(git_session_ctx["clone_dir"]))
+        wait_for_git_pane(page, _TIMEOUT_PROJECT_OPEN)
+        _restore_save_workspace(page, git_session_ctx)
+
+
+@when("I add a file to the project in the RStudio session")
+def add_file_in_session(page: Page, git_session_ctx: dict, git_cfg):
+    filename = f"vip_pane_{time.time_ns()}.txt"
+    git_session_ctx["pane_file"] = filename
+    path = f"{git_session_ctx['clone_dir']}/{filename}"
+    with capture_on_failure(page, "add-file", token=git_cfg.token):
+        rstudio_eval(page, f'writeLines("vip git pane test", "{path}")')
+
+
+@when("I commit the file from the RStudio Git pane")
+def commit_from_git_pane(page: Page, git_session_ctx: dict, git_cfg):
+    message = f"vip git pane commit {time.time_ns()}"
+    git_session_ctx["pane_message"] = message
+    with capture_on_failure(page, "pane-commit", token=git_cfg.token):
+        window = ReviewChangesWindow.open(page, TIMEOUT_DIALOG, token=git_cfg.token)
+        git_session_ctx["review_window"] = window
+        save_snapshot(page, "review-opened", token=git_cfg.token)
+        window.show_changes(TIMEOUT_DIALOG)
+        save_snapshot(page, "review-changes", token=git_cfg.token)
+        window.stage(git_session_ctx["pane_file"], TIMEOUT_DIALOG)
+        save_snapshot(page, "review-staged", token=git_cfg.token)
+        window.commit(message, _TIMEOUT_GIT_NETWORK)
+        save_snapshot(page, "review-committed", token=git_cfg.token)
+
+
+@when("I push the commit from the RStudio Git pane")
+def push_from_git_pane(page: Page, git_session_ctx: dict, git_cfg):
+    with capture_on_failure(page, "pane-push", token=git_cfg.token):
+        git_session_ctx["review_window"].push(_TIMEOUT_GIT_NETWORK)
+        save_snapshot(page, "review-pushed", token=git_cfg.token)
+
+
+@then("the remote branch holds the commit made in the Git pane")
+def remote_has_pane_commit(page: Page, git_session_ctx: dict, git_cfg):
+    clone_dir = shlex.quote(git_session_ctx["clone_dir"])
+    branch = git_session_ctx["branch"]
+    local = _git_terminal(
+        page,
+        "pane-log",
+        f"cd {clone_dir} && git log -1 --format='%H %s'",
+        readback_lang="r",
+        token=git_cfg.token,
+    ).strip()
+    sha, _, subject = local.partition(" ")
+    assert subject == git_session_ctx["pane_message"], (
+        f"The latest commit in the clone is {subject!r}, not the message committed in the "
+        f"Git pane ({git_session_ctx['pane_message']!r}). Output: {local!r}"
+    )
+    remote = _git_terminal(
+        page,
+        "pane-ls-remote",
+        f"cd {clone_dir} && GIT_TERMINAL_PROMPT=0 "
+        f"git ls-remote origin refs/heads/{shlex.quote(branch)}",
+        timeout=_TIMEOUT_GIT_NETWORK,
+        readback_lang="r",
+        token=git_cfg.token,
+    )
+    assert sha in remote, (
+        f"The remote branch {branch!r} does not point at the Git pane commit {sha}. "
+        f"git ls-remote output: {remote!r}"
+    )
+
+
+# ---------------------------------------------------------------------------
 # Verification Then steps
 # ---------------------------------------------------------------------------
 
@@ -665,6 +850,28 @@ def pushed_branch_exists(git_session_ctx: dict, git_cfg):
 # ---------------------------------------------------------------------------
 
 
+def _delete_branch_in_session(
+    page: Page, git_session_ctx: dict, git_cfg, readback_lang: str
+) -> str:
+    """Delete the pushed branch from the clone's origin in the terminal; return the error or ""."""
+    clone = git_session_ctx["clone_dir"]
+    clone_dir = shlex.quote(clone)
+    branch = shlex.quote(git_session_ctx["branch"])
+    try:
+        _git_terminal(
+            page,
+            "delete",
+            f"cd {clone_dir} && GIT_TERMINAL_PROMPT=0 git push origin --delete {branch}; rc=$?; "
+            f"{credential_helper_teardown(clone, git_session_ctx['credential_url'])}; exit $rc",
+            timeout=_TIMEOUT_GIT_NETWORK,
+            readback_lang=readback_lang,
+            token=git_cfg.token,
+        )
+    except ExecError as exc:
+        return str(exc)
+    return ""
+
+
 def _delete_remote_branch(
     page: Page,
     git_session_ctx: dict,
@@ -682,13 +889,23 @@ def _delete_remote_branch(
             f"Refusing to delete protected branch {branch!r}. "
             "Test branches must use the vip-<timestamp> naming convention."
         )
-    # The delete ran as the last stage of the push command. If it did not succeed, the branch
-    # stays registered for the session-level safety net and this step fails with the result.
-    problem = delete_problem(git_session_ctx.get("stages", {}))
-    if problem:
-        raise AssertionError(
-            redact(f"The remote branch {branch!r} was not deleted: {problem}", git_cfg.token)
-        )
+    stages = git_session_ctx.get("stages")
+    if stages is None:
+        # No push command ran (the Git pane scenario pushes through the IDE), so delete here.
+        error = _delete_branch_in_session(page, git_session_ctx, git_cfg, readback_lang)
+        if error:
+            raise AssertionError(
+                f"The remote branch {branch!r} was not deleted from the clone's terminal: {error}"
+            )
+        git_session_ctx.pop("credential_clone", None)
+    else:
+        # The delete ran as the last stage of the push command. If it did not succeed, the
+        # branch stays registered for the session-level safety net and this step fails.
+        problem = delete_problem(stages)
+        if problem:
+            raise AssertionError(
+                redact(f"The remote branch {branch!r} was not deleted: {problem}", git_cfg.token)
+            )
 
     # Mark as cleaned up so the session-level safety net skips this branch
     pending = _wb_git_cleanup_state.get("pending", [])

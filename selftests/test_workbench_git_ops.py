@@ -30,6 +30,12 @@ from vip_tests.workbench import git_plan as git_ops_plan
 from vip_tests.workbench import test_git_ops as git_ops
 
 
+@pytest.fixture(autouse=True)
+def _snapshots_in_tmp(monkeypatch, tmp_path):
+    """Keep the snapshots that failing steps save out of the working directory."""
+    monkeypatch.setenv("VIP_DIAGNOSTICS_DIR", str(tmp_path / "snapshots"))
+
+
 class _FakeGitCfg:
     def __init__(self, clone_url: str, token: str = ""):
         self.clone_url = clone_url
@@ -181,6 +187,132 @@ def test_branch_and_commit_only_plan_and_push_runs_one_terminal_command(monkeypa
     git_ops._delete_remote_branch(object(), ctx, cfg, "python", state)
     assert len(calls) == 1
     assert state["pending"] == []
+
+
+class TestGitPaneScenarioCleanup:
+    def test_the_clone_reads_the_token_from_the_environment_before_the_helper_exists(
+        self, monkeypatch
+    ):
+        commands: list[str] = []
+
+        def fake_terminal_run(page, cmd, timeout=30_000, *, readback_lang="r", tag=""):
+            commands.append(cmd)
+            raise git_ops.ExecError("stop")
+
+        monkeypatch.setattr(git_ops, "terminal_run", fake_terminal_run)
+        cfg = _FakeGitCfg("https://git.example.com/vip/repo.git", "tok")
+        ctx = {
+            "clone_dir": "/tmp/vip_git_gw0/repo",
+            "clone_command": "git clone https://git.example.com/vip/repo.git",
+        }
+        with pytest.raises(git_ops.ExecError):
+            git_ops.tracked_branch_rstudio(object(), ctx, cfg, {"pending": []}, None)
+        cmd = commands[0]
+        assert cmd.index("export VIP_GIT_TOKEN=tok") < cmd.index("git clone")
+        assert cmd.index("credential.https://git.example.com.helper") < cmd.index("git clone")
+        assert cmd.index("git clone") < cmd.index(".git/vip-git-token")
+        assert "x-token-auth:tok@" not in cmd
+        assert ctx["credential_clone"] == "/tmp/vip_git_gw0/repo"
+
+    def test_the_finalizer_removes_the_token_file_a_failed_scenario_left(self, monkeypatch):
+        calls: list[str] = []
+        monkeypatch.setattr(git_ops, "terminal_run", lambda page, cmd, **k: calls.append(cmd) or "")
+        ctx = {"credential_clone": "/tmp/vip_git_gw0/repo", "credential_url": "https://h/r.git"}
+        git_ops._remove_pane_credentials(object(), ctx)
+        assert "rm -f /tmp/vip_git_gw0/repo/.git/vip-git-token" in calls[0]
+        assert "credential_clone" not in ctx
+
+    def test_the_finalizer_does_nothing_after_a_clean_delete(self, monkeypatch):
+        calls: list[str] = []
+        monkeypatch.setattr(git_ops, "terminal_run", lambda page, cmd, **k: calls.append(cmd) or "")
+        ctx = {
+            "clone_dir": "/tmp/vip_git_gw0/repo",
+            "branch": "vip-1",
+            "credential_clone": "/x",
+            "credential_url": "https://h/r.git",
+        }
+        state = {"pending": [("https://h/r.git", "tok", "vip-1")]}
+        git_ops._delete_remote_branch(
+            object(), ctx, _FakeGitCfg("https://h/r.git", "tok"), "r", state
+        )
+        calls.clear()
+        git_ops._remove_pane_credentials(object(), ctx)
+        assert calls == []
+
+    def test_the_finalizer_tolerates_a_dead_session(self, monkeypatch):
+        def dead(page, cmd, **k):
+            raise RuntimeError("page closed")
+
+        monkeypatch.setattr(git_ops, "terminal_run", dead)
+        git_ops._remove_pane_credentials(
+            object(),
+            {"credential_clone": "/tmp/vip_git_gw0/repo", "credential_url": "https://h/r.git"},
+        )
+
+    def _ctx(self):
+        return {
+            "clone_dir": "/tmp/vip_git_gw0/repo",
+            "branch": "vip-1",
+            "credential_url": "https://h/r.git",
+        }
+
+    def test_tracked_branch_registers_the_branch_before_pushing(self, monkeypatch):
+        state: dict = {"pending": []}
+        seen: list = []
+        commands: list[str] = []
+
+        def fake_terminal_run(page, cmd, timeout=30_000, *, readback_lang="r", tag=""):
+            seen.append(list(state["pending"]))
+            commands.append(cmd)
+            raise git_ops.ExecError("push failed")
+
+        monkeypatch.setattr(git_ops, "terminal_run", fake_terminal_run)
+        cfg = _FakeGitCfg("https://git.example.com/vip/repo.git", "tok")
+        ctx = {"clone_dir": "/tmp/vip_git_gw0/repo"}
+        with pytest.raises(git_ops.ExecError):
+            git_ops.tracked_branch_rstudio(object(), ctx, cfg, state, None)
+        assert len(seen[0]) == 1
+        assert seen[0][0][2] == ctx["branch"]
+        assert state["pending"] == seen[0]
+        assert "set-url" not in commands[0]
+        assert "x-token-auth:tok@" not in commands[0]
+        assert "credential.https://git.example.com.helper" in commands[0]
+
+    def test_delete_step_removes_the_helper_and_token_file(self, monkeypatch):
+        calls: list[str] = []
+        monkeypatch.setattr(git_ops, "terminal_run", lambda page, cmd, **k: calls.append(cmd) or "")
+        state = {"pending": [("https://h/r.git", "tok", "vip-1")]}
+        git_ops._delete_remote_branch(
+            object(), self._ctx(), _FakeGitCfg("https://h/r.git", "tok"), "r", state
+        )
+        assert "config --unset-all credential.https://h.helper" in calls[0]
+        assert "rm -f /tmp/vip_git_gw0/repo/.git/vip-git-token" in calls[0]
+        assert calls[0].rstrip().endswith("exit $rc")
+
+    def test_delete_step_deletes_in_session_and_clears_pending_on_success(self, monkeypatch):
+        calls: list[str] = []
+        monkeypatch.setattr(git_ops, "terminal_run", lambda page, cmd, **k: calls.append(cmd) or "")
+        ctx = self._ctx()
+        state = {"pending": [("https://h/r.git", "tok", "vip-1")]}
+        git_ops._delete_remote_branch(
+            object(), ctx, _FakeGitCfg("https://h/r.git", "tok"), "r", state
+        )
+        assert len(calls) == 1
+        assert "git push origin --delete vip-1" in calls[0]
+        assert state["pending"] == []
+
+    def test_delete_step_keeps_the_branch_registered_when_deletion_fails(self, monkeypatch):
+        def failing(page, cmd, **k):
+            raise git_ops.ExecError("denied")
+
+        monkeypatch.setattr(git_ops, "terminal_run", failing)
+        monkeypatch.setattr(git_ops, "save_terminal_diagnostics", lambda *a, **k: None)
+        state = {"pending": [("https://h/r.git", "tok", "vip-1")]}
+        with pytest.raises(AssertionError, match=r"was not deleted.*denied"):
+            git_ops._delete_remote_branch(
+                object(), self._ctx(), _FakeGitCfg("https://h/r.git", "tok"), "r", state
+            )
+        assert state["pending"] == [("https://h/r.git", "tok", "vip-1")]
 
 
 def test_a_failed_stage_names_the_stage_and_hides_the_token(monkeypatch):
@@ -477,6 +609,60 @@ def test_a_failed_push_stage_saves_a_snapshot(monkeypatch):
     assert saved == [("push-stage", True)]
 
 
+class TestSaveWorkspacePreference:
+    def _patch(self, monkeypatch, events, pane=None):
+        def fake_eval(page, expr, timeout=30_000):
+            events.append(expr)
+            return "ask" if "readRStudioPreference" in expr else ""
+
+        monkeypatch.setattr(git_ops, "rstudio_eval", fake_eval)
+        monkeypatch.setattr(
+            git_ops,
+            "wait_for_git_pane",
+            pane or (lambda page, timeout: events.append("pane")),
+        )
+
+    def test_opening_the_project_restores_the_users_preference(self, monkeypatch):
+        events: list[str] = []
+        self._patch(monkeypatch, events)
+        ctx = {"clone_dir": "/tmp/x/repo"}
+        git_ops.open_clone_as_project(object(), ctx, _FakeGitCfg("https://h/r.git", "tok"))
+        assert "readRStudioPreference" in events[0]
+        assert "'never'" in events[1]
+        assert events[2] == "pane"
+        assert "'save_workspace', 'ask'" in events[3]
+        assert "save_workspace" not in ctx
+
+    def test_a_failed_switch_leaves_the_preference_for_the_finalizer(self, monkeypatch, tmp_path):
+        def no_pane(page, timeout):
+            raise AssertionError("no pane")
+
+        monkeypatch.chdir(tmp_path)
+        events: list[str] = []
+        self._patch(monkeypatch, events, no_pane)
+        ctx = {"clone_dir": "/tmp/x/repo"}
+        with pytest.raises(AssertionError, match="no pane"):
+            git_ops.open_clone_as_project(object(), ctx, _FakeGitCfg("https://h/r.git", "tok"))
+        assert ctx["save_workspace"] == "ask"
+        git_ops._restore_save_workspace(object(), ctx)
+        assert "'save_workspace', 'ask'" in events[-1]
+        assert "save_workspace" not in ctx
+
+
+def test_a_failed_pane_setup_command_hides_the_token(monkeypatch):
+    def failing(page, cmd, **kwargs):
+        raise git_ops.ExecError(f"command {cmd!r} exited with status 128")
+
+    monkeypatch.setattr(git_ops, "terminal_run", failing)
+    monkeypatch.setattr(git_ops, "save_terminal_diagnostics", lambda *a, **k: None)
+    cfg = _FakeGitCfg("https://h.example/r.git", "sekret123")
+    ctx = {"clone_dir": "/tmp/x/repo", "clone_command": "git clone https://h.example/r.git"}
+    with pytest.raises(git_ops.ExecError) as exc:
+        git_ops.tracked_branch_rstudio(object(), ctx, cfg, {"pending": []}, None)
+    assert "status 128" in str(exc.value)
+    assert "sekret123" not in str(exc.value)
+
+
 @pytest.mark.parametrize("delete", ["delete:1:ZGVuaWVk;;", ""])
 def test_a_failed_or_missing_delete_saves_a_snapshot_without_failing_the_push(monkeypatch, delete):
     stages = "".join(f"{n}:0:;;" for n in git_ops_plan.REQUIRED_STAGES)
@@ -517,3 +703,39 @@ def test_the_push_plan_gets_the_time_of_its_four_network_operations(monkeypatch)
     ctx = {"clone_dir": "/tmp/w/repo", "branch": "vip-1", "stamp": 1}
     git_ops._do_push(object(), ctx, _FakeGitCfg("https://h/r.git", "t"), "r", {"pending": []})
     assert seen == [4 * git_ops._TIMEOUT_GIT_NETWORK]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs the step's command in a POSIX shell")
+@pytest.mark.parametrize("seeded", [False, True])
+def test_the_pane_branch_is_pushed_from_an_empty_and_a_seeded_repository(
+    monkeypatch, tmp_path, seeded
+):
+    def git(*args):
+        done = subprocess.run(
+            ["git", "-c", "user.email=a@b", "-c", "user.name=n", *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        return done.stdout
+
+    def run(page, cmd, **kwargs):
+        subprocess.run(["bash", "-c", cmd], check=True, capture_output=True)
+        return ""
+
+    remote, clone = tmp_path / "remote.git", tmp_path / "clone"
+    git("init", "-q", "--bare", str(remote))
+    if seeded:
+        git("init", "-q", str(tmp_path / "seed"))
+        git("-C", str(tmp_path / "seed"), "commit", "-q", "--allow-empty", "-m", "first")
+        git("-C", str(tmp_path / "seed"), "push", "-q", str(remote), "HEAD:refs/heads/main")
+        git("-C", str(remote), "symbolic-ref", "HEAD", "refs/heads/main")
+    monkeypatch.setattr(git_ops, "terminal_run", run)
+    ctx = {"clone_dir": str(clone), "clone_command": f"git clone -q {remote} {clone}"}
+    cfg = _FakeGitCfg("https://git.example.com/vip/repo.git", "tok")
+    git_ops.tracked_branch_rstudio(object(), ctx, cfg, {"pending": []}, None)
+    subjects = git("-C", str(remote), "log", "--format=%s", ctx["branch"]).split("\n")
+    assert subjects[0] == ("first" if seeded else "vip seed commit")
+    upstream = git("-C", str(clone), "rev-parse", "--abbrev-ref", "@{upstream}")
+    assert upstream.strip() == f"origin/{ctx['branch']}"
