@@ -148,7 +148,7 @@ url = "https://workbench.example.com"
 
 # Git operations testing.
 # Validates that users can clone, commit, and push from Workbench sessions
-# (RStudio terminal, VS Code terminal, and Positron terminal).
+# (RStudio terminal, VS Code terminal, and Positron terminal or console).
 #
 # This block is optional. When absent, clone/connectivity scenarios run
 # out-of-the-box against a default public repo (auth_method "none", no token

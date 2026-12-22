@@ -50,9 +50,21 @@ _TOKEN_URL = re.compile(r"(x-token-auth:)[^@\s'\"]+(@)")
 _TOKEN_ENV = re.compile(r"(VIP_GIT_TOKEN=)('[^']*'|\S+)")
 
 
-def redact(text: str) -> str:
-    """Hide the token in an ``x-token-auth:<token>@`` URL or a ``VIP_GIT_TOKEN=`` assignment."""
-    return _TOKEN_ENV.sub(r"\1***", _TOKEN_URL.sub(r"\1***\2", text))
+# The base64 output tails in a push plan's result line, which can encode the token.
+_RESULT_TAIL = re.compile(r"[A-Za-z0-9+/=]+(?=;;)")
+
+
+def redact(text: str, token: str = "") -> str:
+    """Hide the Git token wherever it appears in *text*.
+
+    That is the literal value of *token* and of ``VIP_GIT_TOKEN``, an ``x-token-auth:<token>@``
+    URL, a ``VIP_GIT_TOKEN=`` assignment, and the encoded tails of a push plan's result line.
+    """
+    text = _TOKEN_ENV.sub(r"\1***", _TOKEN_URL.sub(r"\1***\2", text))
+    for value in (token, os.environ.get("VIP_GIT_TOKEN", "")):
+        if value:
+            text = text.replace(value, "***")
+    return _RESULT_TAIL.sub("***", text)
 
 
 def diagnostics_root() -> Path:
@@ -61,13 +73,20 @@ def diagnostics_root() -> Path:
 
 
 def save_terminal_diagnostics(
-    page, label: str, command: str, error: str = "", *, authenticated: bool = True
+    page,
+    label: str,
+    command: str,
+    error: str = "",
+    *,
+    authenticated: bool = True,
+    token: str = "",
 ) -> Path | None:
     """Write a snapshot for the failed step *label* and return its directory, or None.
 
     A screenshot and the rendered terminal, console and editor text are saved only when the
     caller says the step used no credential (``authenticated=False``) and no ``VIP_GIT_TOKEN``
     is set. Otherwise the report says how many elements each region shows.
+    *token* is masked in everything written.
     """
     credential_in_use = authenticated or bool(os.environ.get("VIP_GIT_TOKEN"))
     try:
@@ -76,7 +95,11 @@ def save_terminal_diagnostics(
     except Exception:  # noqa: BLE001 - diagnostics must not mask the failure being reported
         return None
 
-    report: dict[str, object] = {"label": label, "command": redact(command), "error": redact(error)}
+    report: dict[str, object] = {
+        "label": label,
+        "command": redact(command, token),
+        "error": redact(error, token),
+    }
     try:
         report["url"] = page.url
     except Exception as exc:  # noqa: BLE001 - best effort, recorded below
@@ -87,7 +110,7 @@ def save_terminal_diagnostics(
                 report[key] = f"{page.locator(selector).count()} element(s), text not saved"
                 continue
             texts = page.locator(selector).all_inner_texts()
-            report[key] = [redact(t)[-4000:] for t in texts][-6:]
+            report[key] = [redact(t, token)[-4000:] for t in texts][-6:]
         except Exception as exc:  # noqa: BLE001 - one missing probe must not stop the others
             report[key] = f"{type(exc).__name__}: {exc}"
     if credential_in_use:

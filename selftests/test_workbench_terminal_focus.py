@@ -116,7 +116,7 @@ def test_focus_terminal_reports_a_command_that_could_not_be_delivered():
 def test_vscode_delivery_confirmed_when_the_capture_file_opens(monkeypatch):
     opened = []
     monkeypatch.setattr(
-        exec_mod, "_open_file_in_vscode_editor", lambda p, f, timeout=0: opened.append(f)
+        exec_mod, "_open_file_in_vscode_editor", lambda p, f, deadline=None: opened.append(f)
     )
     monkeypatch.setattr(exec_mod, "_read_vscode_editor_text", lambda p, timeout=0: "")
     monkeypatch.setattr(exec_mod, "_close_active_editor", lambda p: None)
@@ -126,7 +126,7 @@ def test_vscode_delivery_confirmed_when_the_capture_file_opens(monkeypatch):
 
 
 def test_vscode_delivery_failure_is_reported_as_not_delivered(monkeypatch):
-    def _missing(page, path, timeout=0):
+    def _missing(page, path, deadline=None):
         raise RuntimeError("no such file")
 
     monkeypatch.setattr(exec_mod, "_open_file_in_vscode_editor", _missing)

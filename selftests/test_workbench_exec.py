@@ -2038,23 +2038,37 @@ class TestConfirmChecksTheActiveEditor:
             exec_mod._confirm_vscode_delivery(MagicMock(), "/tmp/vip_term_abc.txt", window_s=0)
 
     def test_each_ui_step_gets_only_the_time_left_in_the_window(self, monkeypatch):
+        """Every wait and click of the real file-open helpers uses up its whole timeout here."""
         clock = [0.0]
         steps: list[int] = []
-        self._patch(monkeypatch, None)
         monkeypatch.setattr(exec_mod.time, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(exec_mod, "_read_vscode_editor_text", lambda *a, **k: "text")
+        monkeypatch.setattr(exec_mod, "_active_editor_label", lambda p: None)
 
-        def slow_open(page, path, timeout=0):
+        def spend(*args, timeout, **kwargs):
             steps.append(timeout)
             clock[0] += timeout / 1000
+            return "Open"
 
-        monkeypatch.setattr(exec_mod, "_open_file_in_vscode_editor", slow_open)
+        page = MagicMock()
+        page.get_by_role.return_value.first.click.side_effect = spend
+        picker = page.locator.return_value
+        picker.wait_for.side_effect = picker.fill.side_effect = picker.press.side_effect = spend
+        picker.count.return_value = 1
+        buttons = picker.locator.return_value
+        buttons.count.return_value = 1
+        buttons.nth.return_value.text_content.side_effect = spend
+        buttons.nth.return_value.click.side_effect = spend
+
         with pytest.raises(exec_mod.ExecError, match="not delivered"):
-            exec_mod._confirm_vscode_delivery(MagicMock(), "/tmp/vip_term_abc.txt", window_s=5)
-        assert steps == [3_000, 2_000]
+            exec_mod._confirm_vscode_delivery(page, "/tmp/vip_term_abc.txt", window_s=5)
+        assert steps[:2] == [3_000, 2_000]
+        assert set(steps[2:]) == {exec_mod._DELIVERY_STEP_FLOOR_MS}
+        buttons.nth.return_value.click.assert_called_once()
 
 
 def test_opening_a_file_passes_the_timeout_to_every_ui_step(monkeypatch):
-    monkeypatch.setattr(exec_mod, "_dismiss_workspace_trust", lambda page: None)
+    monkeypatch.setattr(exec_mod, "_dismiss_workspace_trust", lambda page, **kwargs: None)
     page = MagicMock()
     exec_mod._open_file_in_vscode_editor(page, "/tmp/x.txt", timeout=700)
     explorer = page.get_by_role.return_value.first.click

@@ -51,6 +51,7 @@ from vip_tests.workbench.git_plan import (
     build_push_plan,
     credential_env,
     credential_setup,
+    delete_problem,
     first_failure,
     parse_stages,
 )
@@ -75,19 +76,28 @@ _BRANCH_PREFIX = "vip"
 
 
 def _git_terminal(
-    page: Page, label: str, cmd: str, *, runner=None, authenticated: bool = True, **kwargs
+    page: Page,
+    label: str,
+    cmd: str,
+    *,
+    runner=None,
+    authenticated: bool = True,
+    token: str = "",
+    **kwargs,
 ) -> str:
     """Run *cmd* with ``terminal_run`` or *runner*; on ExecError snapshot the page and re-raise.
 
     The re-raised error carries only the redacted message: ``terminal_run`` quotes the command in
-    it, and the command can hold a credential. A screenshot is saved only when *authenticated* is
-    False.
+    it, and the command can hold a credential (*token*). A screenshot is saved only when
+    *authenticated* is False.
     """
     try:
         return (runner or terminal_run)(page, cmd, tag="git", **kwargs)
     except ExecError as exc:
-        save_terminal_diagnostics(page, label, cmd, str(exc), authenticated=authenticated)
-        raise ExecError(redact(str(exc))) from None
+        save_terminal_diagnostics(
+            page, label, cmd, str(exc), authenticated=authenticated, token=token
+        )
+        raise ExecError(redact(str(exc), token)) from None
 
 
 def _make_branch_name() -> str:
@@ -155,7 +165,7 @@ def test_clone_positron():
     pass
 
 
-@scenario("test_git_ops.feature", "Create a branch, commit, and push from Positron terminal")
+@scenario("test_git_ops.feature", "Create a branch, commit, and push from a Positron session")
 def test_push_positron():
     pass
 
@@ -218,7 +228,7 @@ def _delete_leftover_branch(clone_url: str, token: str, branch: str) -> None:
                     env=env,
                 )
                 if done.returncode != 0:
-                    detail = redact(done.stderr.strip())
+                    detail = redact(done.stderr.strip(), token)
                     warn(f"Could not delete leftover branch {branch!r}: {detail}")
                     return
     except Exception as exc:  # noqa: BLE001 - cleanup must not mask the original failure/skip
@@ -472,6 +482,7 @@ def _do_clone(
         "clone",
         clone_command,
         authenticated=bool(git_cfg.token),
+        token=git_cfg.token,
         timeout=_TIMEOUT_GIT_NETWORK,
         readback_lang=readback_lang,
     )
@@ -490,6 +501,7 @@ def clone_vscode(page: Page, git_session_ctx: dict, git_cfg):
 
 
 @when("I clone the repository in the Positron terminal", target_fixture="clone_dir")
+@when("I clone the repository in the Positron session", target_fixture="clone_dir")
 def clone_positron(page: Page, git_session_ctx: dict, git_cfg):
     # Positron supports both R and Python; use "r" as the default readback
     # language. read_file/file_exists auto-detect Positron and route to
@@ -551,18 +563,27 @@ def _do_push(
         plan,
         runner=runner,
         authenticated=bool(git_cfg.token),
+        token=git_cfg.token,
         timeout=_TIMEOUT_GIT_NETWORK,
         readback_lang=readback_lang,
     )
     results = parse_stages(output)
     git_session_ctx["stages"] = results
     problem = first_failure(results, with_clone=bool(clone_command))
-    if problem:
+    # A failed delete does not fail this step; the scenario's final step reports it.
+    unreported = problem or delete_problem(results)
+    if unreported:
         # The shell command itself succeeded, so _git_terminal took no snapshot of this failure.
         save_terminal_diagnostics(
-            page, "push-stage", plan, problem, authenticated=bool(git_cfg.token)
+            page,
+            "push-stage" if problem else "push-delete",
+            plan,
+            unreported,
+            authenticated=bool(git_cfg.token),
+            token=git_cfg.token,
         )
-        raise AssertionError(redact(f"git push sequence failed: {problem}"))
+    if problem:
+        raise AssertionError(redact(f"git push sequence failed: {problem}", git_cfg.token))
 
 
 @when("I create a branch and commit a file in the RStudio terminal")
@@ -585,12 +606,12 @@ def push_vscode(page: Page, git_session_ctx: dict, git_cfg, _wb_git_cleanup_stat
     _do_push(page, git_session_ctx, git_cfg, "python", _wb_git_cleanup_state)
 
 
-@when("I create a branch and commit a file in the Positron terminal")
+@when("I create a branch and commit a file in the Positron session")
 def branch_commit_positron(page: Page, git_session_ctx: dict, git_cfg):
     _do_branch_commit(page, git_session_ctx, git_cfg, readback_lang="r")
 
 
-@when("I push the branch from the Positron terminal")
+@when("I push the branch from the Positron session")
 def push_positron(page: Page, git_session_ctx: dict, git_cfg, _wb_git_cleanup_state: dict):
     _do_push(page, git_session_ctx, git_cfg, "r", _wb_git_cleanup_state)
 
@@ -613,13 +634,14 @@ def cloned_dir_exists(page: Page, git_session_ctx: dict):
 
 
 @then("the pushed branch exists on the remote")
-def pushed_branch_exists(git_session_ctx: dict):
+def pushed_branch_exists(git_session_ctx: dict, git_cfg):
     """Verify the branch is on the remote, from the ``git ls-remote`` stage of the push command."""
     branch = git_session_ctx["branch"]
     code, tail = git_session_ctx["stages"]["ls-remote"]
-    assert code == 0, f"git ls-remote exited with status {code}: {redact(tail)}"
+    assert code == 0, f"git ls-remote exited with status {code}: {redact(tail, git_cfg.token)}"
     assert branch in tail, (
-        f"Branch {branch!r} not found in remote refs. git ls-remote output: {redact(tail)!r}"
+        f"Branch {branch!r} not found in remote refs. "
+        f"git ls-remote output: {redact(tail, git_cfg.token)!r}"
     )
 
 
@@ -647,17 +669,10 @@ def _delete_remote_branch(
         )
     # The delete ran as the last stage of the push command. If it did not succeed, the branch
     # stays registered for the session-level safety net and this step fails with the result.
-    stage = git_session_ctx.get("stages", {}).get("delete")
-    if stage is None:
+    problem = delete_problem(git_session_ctx.get("stages", {}))
+    if problem:
         raise AssertionError(
-            f"The remote branch {branch!r} was not deleted: the delete stage did not report."
-        )
-    if stage[0] != 0:
-        raise AssertionError(
-            redact(
-                f"The remote branch {branch!r} was not deleted: "
-                f"git exited with status {stage[0]}: {stage[1]}"
-            )
+            redact(f"The remote branch {branch!r} was not deleted: {problem}", git_cfg.token)
         )
 
     # Mark as cleaned up so the session-level safety net skips this branch
@@ -675,6 +690,6 @@ def delete_branch_vscode(page: Page, git_session_ctx: dict, git_cfg, _wb_git_cle
     _delete_remote_branch(page, git_session_ctx, git_cfg, "python", _wb_git_cleanup_state)
 
 
-@then("I delete the pushed branch from the Positron terminal")
+@then("I delete the pushed branch from the Positron session")
 def delete_branch_positron(page: Page, git_session_ctx: dict, git_cfg, _wb_git_cleanup_state):
     _delete_remote_branch(page, git_session_ctx, git_cfg, "r", _wb_git_cleanup_state)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import subprocess
 import sys
 
@@ -263,3 +264,31 @@ class TestCredentialHelperScope:
             "credential.https://git.example.com:3000.helper",
             "tok-7",
         ]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs the plan in bash")
+def test_a_failed_remote_check_still_reports_and_deletes_under_set_e(tmp_path):
+    remote, work = TestPlanInARealShell._repo(tmp_path)
+    plan = git_plan.build_push_plan(str(work), "vip-1", str(remote), 42)
+    # A git whose ls-remote fails; every other command is the real one.
+    shim = 'git() { case "$1" in ls-remote) return 2 ;; *) command git "$@" ;; esac; }; '
+    results = TestPlanInARealShell._run("set -e; " + shim + plan)
+    assert results["push"][0] == 0
+    assert results["ls-remote"][0] == 2
+    assert results["delete"][0] == 0
+
+
+def test_the_delete_problem_names_a_failed_or_missing_delete():
+    assert git_plan.delete_problem({"delete": (0, "")}) is None
+    assert "did not report" in str(git_plan.delete_problem({"push": (0, "")}))
+    assert "status 1: denied" in str(git_plan.delete_problem({"delete": (1, "denied")}))
+
+
+def test_an_ipv6_remote_gets_the_credential_helper():
+    url = "https://[2001:db8::1]:3000/vip/repo.git"
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env.update(git_plan.credential_env(url, "tok6", env))
+    assert "credential.https://[2001:db8::1]:3000.helper" in env.values()
+    assert "password=tok6" in _ask_git_for_credentials("[2001:db8::1]:3000", env).stdout
+    assert "tok6" not in _ask_git_for_credentials("[2001:db8::2]:3000", env).stdout

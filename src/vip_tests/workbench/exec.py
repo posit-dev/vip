@@ -1020,7 +1020,7 @@ def positron_eval_python(page: Page, expr: str, timeout: int = 30_000) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _focus_explorer(page: Page, timeout: int = 30_000) -> None:
+def _focus_explorer(page: Page, timeout: int = 30_000, deadline: float | None = None) -> None:
     """Click the Explorer activity-bar tab to move focus off the terminal.
 
     When the terminal has focus, ``Meta+Shift+P`` / ``Control+Shift+P`` is
@@ -1028,18 +1028,22 @@ def _focus_explorer(page: Page, timeout: int = 30_000) -> None:
     Explorer first reliably defocuses the terminal.
     """
     try:
-        page.get_by_role("tab", name=re.compile(r"Explorer", re.I)).first.click(timeout=timeout)
+        page.get_by_role("tab", name=re.compile(r"Explorer", re.I)).first.click(
+            timeout=_step_timeout(timeout, deadline)
+        )
     except Exception:  # noqa: BLE001
         # Fallback: click the first action item in the activity bar.
         try:
             page.locator(".activitybar .actions-container .action-item").first.click(
-                timeout=timeout
+                timeout=_step_timeout(timeout, deadline)
             )
         except Exception:  # noqa: BLE001
             pass
 
 
-def _dismiss_workspace_trust(page: Page) -> None:
+def _dismiss_workspace_trust(
+    page: Page, timeout: int = 30_000, deadline: float | None = None
+) -> None:
     """Dismiss the Workspace Trust dialog if it is present.
 
     VS Code shows this dialog when opening files from ``/tmp`` or other paths
@@ -1054,15 +1058,15 @@ def _dismiss_workspace_trust(page: Page) -> None:
     count = buttons.count()
     for i in range(count):
         btn = buttons.nth(i)
-        text = (btn.text_content() or "").strip()
+        text = (btn.text_content(timeout=_step_timeout(timeout, deadline)) or "").strip()
         if text == "Open":
-            btn.click()
+            btn.click(timeout=_step_timeout(timeout, deadline))
             return
     for i in range(count):
         btn = buttons.nth(i)
-        text = (btn.text_content() or "").strip().lower()
+        text = (btn.text_content(timeout=_step_timeout(timeout, deadline)) or "").strip().lower()
         if re.search(r"open|trust|yes", text):
-            btn.click()
+            btn.click(timeout=_step_timeout(timeout, deadline))
             return
 
 
@@ -1079,7 +1083,9 @@ def _modifier_key(page: Page) -> str:
     return "Meta" if isinstance(platform, str) and "Mac" in platform else "Control"
 
 
-def _run_palette_command(page: Page, command: str, timeout: int = 30_000) -> None:
+def _run_palette_command(
+    page: Page, command: str, timeout: int = 30_000, deadline: float | None = None
+) -> None:
     """Run ``>command`` from the command palette and leave the palette closed or advanced.
 
     Opens the palette with this platform's shortcut first and the other as a fallback, then
@@ -1091,36 +1097,39 @@ def _run_palette_command(page: Page, command: str, timeout: int = 30_000) -> Non
     page.keyboard.press(f"{primary}+Shift+P")
     pal = page.locator(".quick-input-box input")
     try:
-        pal.wait_for(state="visible", timeout=3_000)
+        pal.wait_for(state="visible", timeout=_step_timeout(3_000, deadline))
     except PlaywrightTimeoutError:
         page.keyboard.press(f"{fallback}+Shift+P")
-        pal.wait_for(state="visible", timeout=timeout)
+        pal.wait_for(state="visible", timeout=_step_timeout(timeout, deadline))
 
-    pal.fill(f">{command}", timeout=timeout)
+    pal.fill(f">{command}", timeout=_step_timeout(timeout, deadline))
     page.wait_for_timeout(300)
-    pal.press("Enter", timeout=timeout)
+    pal.press("Enter", timeout=_step_timeout(timeout, deadline))
     page.wait_for_timeout(300)
 
 
-def _open_file_in_vscode_editor(page: Page, abspath: str, timeout: int = 30_000) -> None:
+def _open_file_in_vscode_editor(
+    page: Page, abspath: str, timeout: int = 30_000, deadline: float | None = None
+) -> None:
     """Open *abspath* in the Monaco editor via the command palette.
 
     Uses ``>File: Open File`` in the command palette, filling the absolute
     path into the path input.  Dismisses the Workspace Trust dialog afterward.
     The shortcut for the browser's platform is tried first, the other as a fallback.
+    With *deadline* every wait and click is also capped by the time left until then.
     """
-    _focus_explorer(page, timeout=timeout)
+    _focus_explorer(page, timeout=timeout, deadline=deadline)
 
-    _run_palette_command(page, "File: Open File", timeout=timeout)
+    _run_palette_command(page, "File: Open File", timeout=timeout, deadline=deadline)
 
     fp = page.locator(".quick-input-box input")
-    fp.wait_for(state="visible", timeout=timeout)
-    fp.fill(abspath, timeout=timeout)
+    fp.wait_for(state="visible", timeout=_step_timeout(timeout, deadline))
+    fp.fill(abspath, timeout=_step_timeout(timeout, deadline))
     page.wait_for_timeout(300)
-    fp.press("Enter", timeout=timeout)
+    fp.press("Enter", timeout=_step_timeout(timeout, deadline))
     page.wait_for_timeout(500)
 
-    _dismiss_workspace_trust(page)
+    _dismiss_workspace_trust(page, timeout=timeout, deadline=deadline)
 
 
 def _read_vscode_editor_text(page: Page, timeout: int = 30_000) -> str:
@@ -1420,6 +1429,11 @@ def _delivery_step_ms(deadline: float) -> int:
     return max(_DELIVERY_STEP_FLOOR_MS, min(_DELIVERY_STEP_MS, left_ms))
 
 
+def _step_timeout(timeout: int, deadline: float | None) -> int:
+    """*timeout*, or less when *deadline* leaves less time for this step."""
+    return timeout if deadline is None else min(timeout, _delivery_step_ms(deadline))
+
+
 def _active_editor_label(page: Page) -> str | None:
     """The file name on the active editor tab, or None when it cannot be read."""
     try:
@@ -1447,7 +1461,7 @@ def _confirm_vscode_delivery(
     last_error = "no attempt completed"
     while True:
         try:
-            _open_file_in_vscode_editor(page, tmpfile, timeout=_delivery_step_ms(deadline))
+            _open_file_in_vscode_editor(page, tmpfile, deadline=deadline)
             _read_vscode_editor_text(page, timeout=_delivery_step_ms(deadline))
             label = _active_editor_label(page)
             expected = tmpfile.rsplit("/", 1)[-1]
