@@ -11,13 +11,19 @@ ones. A stage runs only if the stages before it succeeded; the remote delete run
 push did.
 
 The token travels in the ``VIP_GIT_TOKEN`` environment variable and a credential helper reads it,
-so it is never part of a Git command line, where ``ps`` would show it to other users.
+so it is never part of a Git command line, where ``ps`` would show it to other users. The helper
+is registered for the Git server's own origin only (``credential.<origin>.helper``), so a request
+to any other host (Git LFS, a redirect) gets no token, and it is appended to whatever
+``GIT_CONFIG_*`` settings the session already has.
 """
 
 from __future__ import annotations
 
 import base64
+import os
 import shlex
+from collections.abc import Mapping
+from urllib.parse import urlparse
 
 MARKER = "@@VIP:"
 END_MARKER = "@@END"
@@ -35,11 +41,46 @@ _TAIL_PIPELINE = f"$(printf %s \"$o\" | tail -n {_TAIL_LINES} | base64 | tr -d '
 
 # Git reads its credentials from a helper that prints the token from the environment. Config set
 # through GIT_CONFIG_* variables stays out of the command line and out of ~/.gitconfig.
-_CREDENTIAL_SETUP = (
-    "export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= "
-    "GIT_CONFIG_KEY_1=credential.helper "
-    "GIT_CONFIG_VALUE_1='!f() { echo username=x-token-auth; echo \"password=$VIP_GIT_TOKEN\"; }; f'"
-)
+_HELPER = '!f() { echo username=x-token-auth; echo "password=$VIP_GIT_TOKEN"; }; f'
+
+
+def _helper_key(url: str) -> str:
+    """The config key that scopes a credential helper to *url*'s scheme, host and port."""
+    parsed = urlparse(url)
+    port = f":{parsed.port}" if parsed.port else ""
+    return f"credential.{parsed.scheme}://{parsed.hostname}{port}.helper"
+
+
+def credential_env(
+    url: str, token: str, environ: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """Environment variables that give Git *token* for *url*'s origin only.
+
+    The two config entries (a reset, then the helper) are numbered after any ``GIT_CONFIG_*``
+    entries already in *environ* (default: this process's), which stay in effect.
+    """
+    env = os.environ if environ is None else environ
+    n = int(env.get("GIT_CONFIG_COUNT") or 0)
+    key = _helper_key(url)
+    return {
+        "VIP_GIT_TOKEN": token,
+        f"GIT_CONFIG_KEY_{n}": key,
+        f"GIT_CONFIG_VALUE_{n}": "",
+        f"GIT_CONFIG_KEY_{n + 1}": key,
+        f"GIT_CONFIG_VALUE_{n + 1}": _HELPER,
+        "GIT_CONFIG_COUNT": str(n + 2),
+    }
+
+
+def credential_setup(url: str, token: str) -> str:
+    """Shell text that does what ``credential_env`` does in the shell it runs in."""
+    key = shlex.quote(_helper_key(url))
+    return (
+        f"export VIP_GIT_TOKEN={shlex.quote(token)}; n=${{GIT_CONFIG_COUNT:-0}}; m=$((n+1)); "
+        f'export "GIT_CONFIG_KEY_$n"={key} "GIT_CONFIG_VALUE_$n"= '
+        f'"GIT_CONFIG_KEY_$m"={key} "GIT_CONFIG_VALUE_$m"={shlex.quote(_HELPER)} '
+        "GIT_CONFIG_COUNT=$((n+2))"
+    )
 
 
 def _stage(name: str, command: str, guard: str, after: str = "") -> str:
@@ -97,7 +138,7 @@ def build_push_plan(
         ),
         _stage("delete", f"cd {d} && GIT_TERMINAL_PROMPT=0 git push -q {u} --delete {b}", pushed),
     ]
-    setup = f"export VIP_GIT_TOKEN={shlex.quote(token)}; {_CREDENTIAL_SETUP}; "
+    setup = f"{credential_setup(url, token)}; " if token else ""
     return (
         setup
         + 'ok=1; pushed=0; res=""; '

@@ -50,7 +50,11 @@ def test_snapshot_writes_text_and_screenshot_with_the_token_redacted(tmp_path, m
     page = _FakePage({".xterm-rows": ["$ git push https://x-token-auth:s3cret@h/r.git"]})
 
     out = git_diagnostics.save_terminal_diagnostics(
-        page, "push", "git push https://x-token-auth:s3cret@h/r.git", "timed out"
+        page,
+        "push",
+        "git push https://x-token-auth:s3cret@h/r.git",
+        "timed out",
+        authenticated=False,
     )
 
     assert out is not None
@@ -68,7 +72,9 @@ def test_a_failing_probe_or_screenshot_does_not_stop_the_snapshot(tmp_path, monk
     monkeypatch.setenv("VIP_DIAGNOSTICS_DIR", str(tmp_path))
     page = _FakePage({".xterm-rows": RuntimeError("detached")}, screenshot_error=OSError("no"))
 
-    out = git_diagnostics.save_terminal_diagnostics(page, "clone", "git clone x")
+    out = git_diagnostics.save_terminal_diagnostics(
+        page, "clone", "git clone x", authenticated=False
+    )
 
     data = json.loads((out / "snapshot.json").read_text(encoding="utf-8"))
     assert "RuntimeError" in data["xterm_rows"]
@@ -104,3 +110,12 @@ def test_redact_hides_the_token_in_an_environment_assignment():
     redacted = git_diagnostics.redact(text)
     assert "tok 1" not in redacted
     assert "abc123" not in redacted
+
+
+def test_a_step_that_used_a_credential_saves_no_screenshot_even_without_the_env_var(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("VIP_DIAGNOSTICS_DIR", str(tmp_path))
+    monkeypatch.delenv("VIP_GIT_TOKEN", raising=False)
+    out = git_diagnostics.save_terminal_diagnostics(_FakePage(), "push", "git push")
+    assert not (out / "page.png").exists()

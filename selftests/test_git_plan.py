@@ -181,3 +181,85 @@ def test_ls_remote_fails_when_the_branch_is_absent_from_the_remote(tmp_path):
         errors="replace",
     )
     assert out.returncode == 2
+
+
+def _ask_git_for_credentials(host: str, env: dict) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "credential", "fill"],
+        input=f"protocol=https\nhost={host}\n\n",
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        env=env,
+    )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs git credential helpers through sh")
+class TestCredentialHelperScope:
+    def _env(self, extra: dict | None = None) -> dict:
+        import os
+
+        base = {k: v for k, v in os.environ.items() if not k.startswith("GIT_CONFIG")}
+        base.update(
+            {"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1", "HOME": "/nonexistent"}
+        )
+        base.update(extra or {})
+        return base
+
+    def test_the_token_goes_to_the_configured_origin_and_to_no_other_host(self):
+        env = self._env(git_plan.credential_env("https://git.example.com:3000/vip/r.git", "tok-9"))
+        ok = _ask_git_for_credentials("git.example.com:3000", env)
+        assert "password=tok-9" in ok.stdout
+        assert "username=x-token-auth" in ok.stdout
+        other = _ask_git_for_credentials("lfs.example.org", env)
+        assert "tok-9" not in other.stdout
+        assert other.returncode != 0
+        same_host_other_port = _ask_git_for_credentials("git.example.com:4000", env)
+        assert "tok-9" not in same_host_other_port.stdout
+
+    def test_the_session_s_own_git_config_entries_are_kept(self):
+        session = {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "http.proxy",
+            "GIT_CONFIG_VALUE_0": "http://proxy.example.com:3128",
+        }
+        env = self._env(session)
+        merged = {**session, **git_plan.credential_env("https://h/r.git", "t", environ=session)}
+        assert merged["GIT_CONFIG_COUNT"] == "3"
+        assert merged["GIT_CONFIG_KEY_0"] == "http.proxy"
+        assert merged["GIT_CONFIG_KEY_1"] == "credential.https://h.helper"
+        env.update(merged)
+        shown = subprocess.run(
+            ["git", "config", "--get", "http.proxy"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            env=env,
+        )
+        assert shown.stdout.strip() == "http://proxy.example.com:3128"
+
+    def test_the_shell_setup_appends_to_existing_entries_too(self, tmp_path):
+        script = (
+            "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.proxy "
+            "GIT_CONFIG_VALUE_0=http://p.example.com:1; "
+            + git_plan.credential_setup("https://git.example.com:3000/x.git", "tok-7")
+            + '; echo "$GIT_CONFIG_COUNT $GIT_CONFIG_KEY_0 $GIT_CONFIG_KEY_1 $VIP_GIT_TOKEN"'
+        )
+        done = subprocess.run(
+            ["bash", "-c", script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+        )
+        assert done.stdout.split() == [
+            "3",
+            "http.proxy",
+            "credential.https://git.example.com:3000.helper",
+            "tok-7",
+        ]

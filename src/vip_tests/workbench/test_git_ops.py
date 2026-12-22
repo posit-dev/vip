@@ -43,7 +43,13 @@ from vip_tests.workbench.exec import (
     terminal_run,
 )
 from vip_tests.workbench.git_diagnostics import redact, save_terminal_diagnostics
-from vip_tests.workbench.git_plan import build_push_plan, first_failure, parse_stages
+from vip_tests.workbench.git_plan import (
+    build_push_plan,
+    credential_env,
+    credential_setup,
+    first_failure,
+    parse_stages,
+)
 from vip_tests.workbench.naming import current_worker_id
 from vip_tests.workbench.pages import RStudioSession, VSCodeSession
 
@@ -64,13 +70,20 @@ _TIMEOUT_IDE_READY = int(60_000 * timeout_scale())
 _BRANCH_PREFIX = "vip"
 
 
-def _git_terminal(page: Page, label: str, cmd: str, *, runner=None, **kwargs) -> str:
-    """Run *cmd* with ``terminal_run`` or *runner*; on ExecError snapshot the page, re-raise."""
+def _git_terminal(
+    page: Page, label: str, cmd: str, *, runner=None, authenticated: bool = True, **kwargs
+) -> str:
+    """Run *cmd* with ``terminal_run`` or *runner*; on ExecError snapshot the page and re-raise.
+
+    The re-raised error carries only the redacted message: ``terminal_run`` quotes the command in
+    it, and the command can hold a credential. A screenshot is saved only when *authenticated* is
+    False.
+    """
     try:
         return (runner or terminal_run)(page, cmd, **kwargs)
     except ExecError as exc:
-        save_terminal_diagnostics(page, label, cmd, str(exc))
-        raise
+        save_terminal_diagnostics(page, label, cmd, str(exc), authenticated=authenticated)
+        raise ExecError(redact(str(exc))) from None
 
 
 def _make_branch_name() -> str:
@@ -168,28 +181,37 @@ def _wb_git_cleanup_state():
     step (e.g. because an intermediate step failed).
 
     The cleanup runs terminal_run against a Playwright page, which is not
-    available at session scope.  We therefore store (auth_url, branch)
-    tuples and delete them using subprocess git commands as a last
-    resort.  When the page-level cleanup already deleted the branch,
-    ``git push origin --delete`` is a no-op (branch not found) and is silently
-    ignored.
+    available at session scope.  We therefore store (clone_url, token, branch)
+    tuples and delete them using subprocess git commands as a last resort, handing the token
+    to Git through the environment.  When the page-level cleanup already deleted the branch,
+    ``git push origin --delete`` is a no-op (branch not found) and is silently ignored.
     """
     state: dict = {"pending": []}
     yield state
     # Best-effort cleanup using subprocess; Playwright pages are gone by now.
+    import os
     import subprocess
 
-    for auth_url, branch in state["pending"]:
+    from vip.output import warn
+
+    for clone_url, token, branch in state["pending"]:
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **credential_env(clone_url, token)}
         try:
-            subprocess.run(
-                ["git", "push", auth_url, "--delete", branch],
+            done = subprocess.run(
+                ["git", "push", clone_url, "--delete", branch],
                 capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=30,
                 check=False,
+                env=env,
             )
         except Exception:  # noqa: BLE001
             # Best-effort cleanup — don't mask the original failure/skip.
-            pass
+            continue
+        if done.returncode != 0:
+            warn(f"Could not delete leftover branch {branch!r}: {redact(done.stderr.strip())}")
 
 
 # ---------------------------------------------------------------------------
@@ -396,18 +418,20 @@ def _do_clone(
     if workdir is None:
         workdir = f"/tmp/vip_git_{current_worker_id()}"
     push_scenario = bool(git_session_ctx.get("push_scenario"))
-    # A push scenario hands the token to Git through the environment (see git_plan), so its
-    # clone URL carries no credentials.
-    clone_url = (
-        git_cfg.clone_url
-        if push_scenario
-        else _inject_token_into_url(git_cfg.clone_url, git_cfg.token)
-    )
+    # The clone URL never carries the token: Git gets it from the environment through a credential
+    # helper for this origin, so it appears in no argument list and not in the checkout's
+    # remote URL. A push scenario's plan sets that up itself; a clone-only command does it here.
+    clone_url = git_cfg.clone_url
     repo_dir = _repo_dir_from_url(git_cfg.clone_url)
     clone_dir = f"{workdir}/{repo_dir}"
     q_workdir = shlex.quote(workdir)
+    credentials = (
+        credential_setup(clone_url, git_cfg.token) + "; "
+        if git_cfg.token and not push_scenario
+        else ""
+    )
     clone_command = (
-        f"mkdir -p {q_workdir} && test ! -L {q_workdir} && test -O {q_workdir} && "
+        f"{credentials}mkdir -p {q_workdir} && test ! -L {q_workdir} && test -O {q_workdir} && "
         f"chmod 700 {q_workdir} && rm -rf {shlex.quote(clone_dir)} && cd {q_workdir} && "
         f"GIT_TERMINAL_PROMPT=0 git clone {shlex.quote(clone_url)}"
     )
@@ -421,6 +445,7 @@ def _do_clone(
         page,
         "clone",
         clone_command,
+        authenticated=bool(git_cfg.token),
         timeout=_TIMEOUT_GIT_NETWORK,
         readback_lang=readback_lang,
     )
@@ -477,7 +502,6 @@ def _do_push(
     """Run clone, branch, commit, push, remote check and remote delete as one terminal command."""
     clone_dir = git_session_ctx["clone_dir"]
     branch = git_session_ctx["branch"]
-    auth_url = _inject_token_into_url(git_cfg.clone_url, git_cfg.token)
     clone_command = git_session_ctx.get("clone_command")
     plan = build_push_plan(
         clone_dir,
@@ -490,7 +514,7 @@ def _do_push(
 
     # Registered first: if the push lands but a later stage or the readback fails, the
     # session-level safety net still deletes the branch.
-    _wb_git_cleanup_state["pending"].append((auth_url, branch))
+    _wb_git_cleanup_state["pending"].append((git_cfg.clone_url, git_cfg.token, branch))
     # Positron's integrated terminal intermittently drops typed lines, so its push runs the same
     # plan through the R console instead.
     runner = positron_shell_run if git_session_ctx.get("ide") == "Positron" else None
@@ -499,6 +523,7 @@ def _do_push(
         "push",
         plan,
         runner=runner,
+        authenticated=bool(git_cfg.token),
         timeout=_TIMEOUT_GIT_NETWORK,
         readback_lang=readback_lang,
     )
@@ -589,14 +614,23 @@ def _delete_remote_branch(
             "Test branches must use the vip-<timestamp> naming convention."
         )
     # The delete ran as the last stage of the push command. If it did not succeed, the branch
-    # stays registered and the session-level safety net tries again.
+    # stays registered for the session-level safety net and this step fails with the result.
     stage = git_session_ctx.get("stages", {}).get("delete")
-    if stage is None or stage[0] != 0:
-        return
+    if stage is None:
+        raise AssertionError(
+            f"The remote branch {branch!r} was not deleted: the delete stage did not report."
+        )
+    if stage[0] != 0:
+        raise AssertionError(
+            redact(
+                f"The remote branch {branch!r} was not deleted: "
+                f"git exited with status {stage[0]}: {stage[1]}"
+            )
+        )
 
     # Mark as cleaned up so the session-level safety net skips this branch
     pending = _wb_git_cleanup_state.get("pending", [])
-    _wb_git_cleanup_state["pending"] = [(u, b) for (u, b) in pending if b != branch]
+    _wb_git_cleanup_state["pending"] = [entry for entry in pending if entry[2] != branch]
 
 
 @then("I delete the pushed branch from the RStudio terminal")
