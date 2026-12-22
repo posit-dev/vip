@@ -151,6 +151,47 @@ class TestPlanInARealShell:
         assert set(failed) == {"clone"}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="runs the plan in a POSIX shell")
+class TestStageOutput:
+    URL = "https://git.example.com/vip/r.git"
+
+    def _output(self, clone_command: str, token: str = "") -> str:
+        plan = git_plan.build_push_plan(
+            "/nonexistent", "vip-1", self.URL, 1, token=token, clone_command=clone_command
+        )
+        env = {k: v for k, v in os.environ.items() if k != "VIP_GIT_TOKEN"}
+        done = subprocess.run(
+            ["bash", "-c", f"( {plan} )"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            env=env,
+        )
+        return done.stdout
+
+    def test_the_token_is_masked_before_the_output_is_encoded(self):
+        token = "tok*.[x]&1"
+        out = self._output('echo "a $VIP_GIT_TOKEN b $VIP_GIT_TOKEN"; false', token)
+        assert git_plan.parse_stages(out)["clone"] == (1, "a *** b ***")
+
+    def test_a_result_line_cut_short_holds_no_encoded_token(self):
+        token = "s3cret-token-value"
+        out = self._output('echo "$VIP_GIT_TOKEN"; false', token)
+        encoded = out.split("clone:1:", 1)[1].split(";;", 1)[0]
+        for end in range(4, len(encoded) + 1, 4):
+            assert "s3c" not in base64.b64decode(encoded[:end]).decode("utf-8")
+
+    def test_a_long_line_is_cut_so_every_stage_fits_in_one_editor_line(self):
+        out = self._output("for i in 1 2 3; do printf '%05000d\\n' 0; done; false")
+        code, tail = git_plan.parse_stages(out)["clone"]
+        assert code == 1
+        assert [len(line) for line in tail.split(" | ")] == [git_plan._TAIL_LINE_BYTES] * 3
+        stage = out.split(git_plan.MARKER, 1)[1].split(";;", 1)[0]
+        assert len(git_plan.STAGES) * (len(stage) + 8) < 10_000
+
+
 def test_git_output_that_looks_like_the_markers_round_trips():
     nasty = "a;;b\n@@VIP:push:0:x\n@@END\ntail"
     out = _line(f"config:0:{nasty}", "push:1:fatal: no")

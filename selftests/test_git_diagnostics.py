@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from vip.config import GitTestConfig
 from vip_tests.workbench import git_diagnostics
 from vip_tests.workbench import test_git_ops as git_ops
 from vip_tests.workbench.exec import ExecError
@@ -42,6 +43,40 @@ class _FakePage:
         if self._screenshot_error:
             raise self._screenshot_error
         Path(path).write_bytes(b"png")
+
+
+@pytest.fixture(autouse=True)
+def _no_git_token(monkeypatch):
+    """The snapshot depends on whether a token is set, so start every test without one."""
+    monkeypatch.delenv("VIP_GIT_TOKEN", raising=False)
+
+
+def test_showlocals_does_not_print_the_token_while_locals_are_hidden(pytester):
+    pytester.makepyfile(
+        """
+        import pytest
+        from vip_tests.workbench.git_diagnostics import hidden_locals
+
+        @pytest.fixture
+        def hide(request):
+            with hidden_locals(request.config, active=request.param):
+                yield
+
+        @pytest.mark.parametrize("hide", [True, False], indirect=True)
+        def test_it(hide):
+            token = "-".join(["tok", "value"])
+            assert False
+        """
+    )
+    hidden = pytester.runpytest_subprocess("--showlocals", "--vip-verbose", "-k", "True")
+    hidden.assert_outcomes(failed=1)
+    assert "tok-value" not in hidden.stdout.str()
+    shown = pytester.runpytest_subprocess("--showlocals", "--vip-verbose", "-k", "False")
+    assert "tok-value" in shown.stdout.str()
+
+
+def test_the_config_repr_leaves_the_token_out():
+    assert "tok-value" not in repr(GitTestConfig(clone_url="https://h/r.git", token="tok-value"))
 
 
 def test_redact_hides_the_token_in_a_url():

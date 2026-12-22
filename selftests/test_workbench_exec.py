@@ -960,7 +960,7 @@ class TestTerminalRun:
 
         typed_cmd = self._typed_cmd(page)
         assert (
-            "( command -v python3 || command -v python ) >| /tmp/vip_term_deadbeef.txt 2>&1;"
+            "EXIT; command -v python3 || command -v python ) >| /tmp/vip_term_deadbeef.txt 2>&1;"
             in (typed_cmd)
         )
 
@@ -2005,6 +2005,41 @@ def test_the_completion_budget_starts_after_the_delivery_check(monkeypatch):
     exec_mod.terminal_run(MagicMock(), "echo hi", timeout=1_000)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="runs the wrapper in a POSIX shell")
+class TestWrapperRecordsTheStatus:
+    @pytest.mark.parametrize("options", ["", "set -e; "])
+    @pytest.mark.parametrize(
+        ("cmd", "status"), [("true", 0), ("echo a; false", 1), ("exit 7", 7), ("sh -c 'exit 2'", 2)]
+    )
+    def test_the_exit_status_reaches_both_files(self, tmp_path, options, cmd, status):
+        tmp, done = tmp_path / "cap.txt", tmp_path / "done.txt"
+        line = exec_mod._capture_wrapper(cmd, str(tmp), "VIP_DONE_m", str(done))
+        subprocess.run(["bash", "-c", options + line], check=False)
+        assert done.read_text(encoding="utf-8").strip() == f"VIP_DONE_m:{status}"
+        parsed = exec_mod._parse_done_marker(tmp.read_text(encoding="utf-8"), "VIP_DONE_m")
+        assert parsed is not None
+        assert parsed[1] == status
+
+    def test_the_command_still_stops_at_a_failure_under_set_e(self, tmp_path):
+        tmp = tmp_path / "cap.txt"
+        line = exec_mod._capture_wrapper("false; echo after", str(tmp), "VIP_DONE_m")
+        subprocess.run(["bash", "-c", f"set -e; {line}"], check=False)
+        text = tmp.read_text(encoding="utf-8")
+        assert "after" not in text
+        assert "VIP_DONE_m:1" in text
+
+
+def test_the_python_console_readback_treats_a_missing_file_as_empty(tmp_path):
+    path = tmp_path / "cap.txt"
+    expr = exec_mod._read_file_python_expr(path.as_posix())
+    run = [sys.executable, "-c", expr]
+    missing = subprocess.run(run, capture_output=True, text=True, encoding="utf-8", check=True)
+    assert missing.stdout.strip() == ""
+    path.write_text("hello", encoding="utf-8")
+    found = subprocess.run(run, capture_output=True, text=True, encoding="utf-8", check=True)
+    assert found.stdout.strip() == "hello"
+
+
 class TestWrapperUnderNoclobber:
     @pytest.mark.skipif(sys.platform == "win32", reason="runs the wrapper in a POSIX shell")
     def test_the_command_still_runs_when_the_shell_has_noclobber_set(self, tmp_path):
@@ -2020,7 +2055,7 @@ class TestConfirmChecksTheActiveEditor:
         monkeypatch.setattr(exec_mod, "_open_file_in_vscode_editor", lambda *a, **k: None)
         monkeypatch.setattr(exec_mod, "_read_vscode_editor_text", lambda *a, **k: "text")
         monkeypatch.setattr(exec_mod, "_close_active_editor", lambda *a, **k: None)
-        monkeypatch.setattr(exec_mod, "_active_editor_label", lambda page: label)
+        monkeypatch.setattr(exec_mod, "_active_editor_label", lambda page, deadline=None: label)
         monkeypatch.setattr(exec_mod.time, "sleep", lambda s: None)
 
     def test_the_capture_file_tab_confirms_delivery(self, monkeypatch):
@@ -2042,8 +2077,6 @@ class TestConfirmChecksTheActiveEditor:
         clock = [0.0]
         steps: list[int] = []
         monkeypatch.setattr(exec_mod.time, "monotonic", lambda: clock[0])
-        monkeypatch.setattr(exec_mod, "_read_vscode_editor_text", lambda *a, **k: "text")
-        monkeypatch.setattr(exec_mod, "_active_editor_label", lambda p: None)
 
         def spend(*args, timeout, **kwargs):
             steps.append(timeout)
@@ -2065,6 +2098,26 @@ class TestConfirmChecksTheActiveEditor:
         assert steps[:2] == [3_000, 2_000]
         assert set(steps[2:]) == {exec_mod._DELIVERY_STEP_FLOOR_MS}
         buttons.nth.return_value.click.assert_called_once()
+
+    def test_the_text_read_and_tab_lookup_get_only_the_time_left(self, monkeypatch):
+        clock = [0.0]
+        steps: list[int] = []
+        monkeypatch.setattr(exec_mod.time, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(exec_mod, "_open_file_in_vscode_editor", lambda *a, **k: None)
+        monkeypatch.setattr(exec_mod, "expect", lambda loc: loc.checks)
+
+        def spend(timeout):
+            steps.append(timeout)
+            clock[0] += timeout / 1000
+            return "other.txt"
+
+        page = MagicMock()
+        first = page.locator.return_value.first
+        first.checks.to_be_visible.side_effect = spend
+        first.inner_text.side_effect = spend
+        with pytest.raises(exec_mod.ExecError, match="not delivered"):
+            exec_mod._confirm_vscode_delivery(page, "/tmp/vip_term_abc.txt", window_s=3.5)
+        assert steps == [3_000, 500, exec_mod._DELIVERY_STEP_FLOOR_MS]
 
 
 def test_opening_a_file_passes_the_timeout_to_every_ui_step(monkeypatch):

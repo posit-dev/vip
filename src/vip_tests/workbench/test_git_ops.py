@@ -46,7 +46,11 @@ from vip_tests.workbench.exec import (
     positron_shell_run,
     terminal_run,
 )
-from vip_tests.workbench.git_diagnostics import redact, save_terminal_diagnostics
+from vip_tests.workbench.git_diagnostics import (
+    hidden_locals,
+    redact,
+    save_terminal_diagnostics,
+)
 from vip_tests.workbench.git_plan import (
     build_push_plan,
     credential_env,
@@ -65,6 +69,9 @@ _FILENAME = Path(__file__).name
 # Extra timeout (ms) for Git network operations (clone / push). Scaled by
 # VIP_TIMEOUT_SCALE so slow deployments don't time out mid-clone.
 _TIMEOUT_GIT_NETWORK = int(120_000 * timeout_scale())
+
+# The push plan runs four network operations (clone, push, remote check, delete) in one command.
+_TIMEOUT_GIT_PLAN = 4 * _TIMEOUT_GIT_NETWORK
 
 # Timeout (ms) for waiting for the IDE to be functional after session join.
 # Scaled by VIP_TIMEOUT_SCALE — Positron's console can take well over the
@@ -186,6 +193,14 @@ def git_session_ctx():
     }
 
 
+@pytest.fixture(autouse=True)
+def _no_locals_with_token(request, vip_config):
+    """Keep ``--showlocals`` from printing the token or the commands that hold it."""
+    git_test = vip_config.workbench.git_test
+    with hidden_locals(request.config, active=bool(git_test and git_test.token)):
+        yield
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _wb_git_cleanup_state():
     """Session-scoped safety net: track pushed branches that need remote deletion.
@@ -213,8 +228,8 @@ def _delete_leftover_branch(clone_url: str, token: str, branch: str) -> None:
     ``git push`` needs a local repository even for an explicit URL, and ``vip verify`` can run
     outside any checkout, so the delete runs from an empty temporary bare repository.
     """
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **credential_env(clone_url, token)}
     try:
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **credential_env(clone_url, token)}
         with tempfile.TemporaryDirectory(prefix="vip-git-cleanup-") as repo:
             for args in (["init", "-q", "--bare"], ["push", clone_url, "--delete", branch]):
                 done = subprocess.run(
@@ -564,7 +579,7 @@ def _do_push(
         runner=runner,
         authenticated=bool(git_cfg.token),
         token=git_cfg.token,
-        timeout=_TIMEOUT_GIT_NETWORK,
+        timeout=_TIMEOUT_GIT_PLAN,
         readback_lang=readback_lang,
     )
     results = parse_stages(output)

@@ -35,9 +35,21 @@ STAGES = ("clone", "config", "branch", "file", "commit", "push", "ls-remote", "d
 REQUIRED_STAGES = STAGES[:-1]
 
 _TAIL_LINES = 3
+# Bytes kept of each line. Eight full tails stay under the 10,000 characters of one line that the
+# VS Code editor renders, so a long Git message cannot hide the stages after it.
+_TAIL_LINE_BYTES = 240
 
-# The last lines of a stage's output as one base64 word.
-_TAIL_PIPELINE = f"$(printf %s \"$o\" | tail -n {_TAIL_LINES} | base64 | tr -d '\\n')"
+# Shell function that turns a stage's output into one base64 word: its last lines, with the token
+# masked before the encoding (nothing that looks for the token later could see it) and then cut.
+_TAIL_FUNCTION = (
+    f"vip_tail() {{ tail -n {_TAIL_LINES} | LC_ALL=C awk '"
+    'BEGIN { t = ENVIRON["VIP_GIT_TOKEN"] } '
+    '{ s = ""; while (length(t) && (i = index($0, t))) '
+    '{ s = s substr($0, 1, i - 1) "***"; $0 = substr($0, i + length(t)) } '
+    f"print substr(s $0, 1, {_TAIL_LINE_BYTES}) }}"
+    "' | base64 | tr -d '\\n'; }"
+)
+_TAIL_PIPELINE = '$(printf %s "$o" | vip_tail)'
 
 # Git reads its credentials from a helper that prints the token from the environment. Config set
 # through GIT_CONFIG_* variables stays out of the command line and out of ~/.gitconfig.
@@ -148,7 +160,7 @@ def build_push_plan(
     setup = f"{credential_setup(url, token)}; " if token else ""
     return (
         setup
-        + 'ok=1; pushed=0; res=""; '
+        + f'{_TAIL_FUNCTION}; ok=1; pushed=0; res=""; '
         + "; ".join(stages)
         + f'; echo "{MARKER}$res{END_MARKER}"'
     )
