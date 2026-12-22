@@ -97,6 +97,52 @@ def test_do_clone_uses_custom_workdir(monkeypatch):
     assert "rm -rf /home/vip/other-repo" in captured["cmd"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="runs the clone command in bash")
+@pytest.mark.parametrize("clone_makes_the_directory", [True, False])
+def test_the_vscode_clone_command_checks_the_directory_itself(
+    monkeypatch, tmp_path, clone_makes_the_directory
+):
+    cmds: list[str] = []
+    monkeypatch.setattr(git_ops, "terminal_run", lambda page, cmd, **kw: cmds.append(cmd) or "")
+    monkeypatch.setattr(
+        git_ops, "file_exists", lambda *a, **kw: pytest.fail("ran a second terminal command")
+    )
+    ctx: dict = {"ide": "VS Code"}
+    cfg = _FakeGitCfg("https://github.com/example/repo.git")
+    git_ops._do_clone(object(), ctx, cfg, "python", workdir=str(tmp_path / "w"))
+    git_ops.cloned_dir_exists(object(), ctx)
+    assert len(cmds) == 1
+
+    # A stand-in git that succeeds, with or without leaving the directory behind.
+    fake_git = "git() { mkdir repo; }; " if clone_makes_the_directory else "git() { :; }; "
+    result = subprocess.run(
+        ["bash", "-c", fake_git + cmds[0]],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert (result.returncode == 0) is clone_makes_the_directory
+    assert ("cloned directory is missing" in result.stdout) is not clone_makes_the_directory
+
+
+@pytest.mark.parametrize("ide", ["RStudio", "Positron"])
+@pytest.mark.parametrize("exists", [True, False])
+def test_other_ides_check_the_cloned_directory_through_the_console(monkeypatch, ide, exists):
+    cmds: list[str] = []
+    monkeypatch.setattr(git_ops, "terminal_run", lambda page, cmd, **kw: cmds.append(cmd) or "")
+    monkeypatch.setattr(git_ops, "file_exists", lambda page, path, *, lang: exists)
+    ctx: dict = {"ide": ide}
+    cfg = _FakeGitCfg("https://github.com/example/repo.git")
+    git_ops._do_clone(object(), ctx, cfg, "r", workdir="/tmp/w")
+    assert "test -d" not in cmds[0]
+    if exists:
+        git_ops.cloned_dir_exists(object(), ctx)
+    else:
+        with pytest.raises(AssertionError, match="does not exist on the server"):
+            git_ops.cloned_dir_exists(object(), ctx)
+
+
 def _clone_prefix(monkeypatch, workdir: Path) -> str:
     """The clone command up to the clone itself, so a real shell can run its directory guard."""
     captured: dict = {}

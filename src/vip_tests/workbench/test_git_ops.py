@@ -454,6 +454,14 @@ def _do_clone(
         f"GIT_TERMINAL_PROMPT=0 git clone {shlex.quote(clone_url)}"
     )
     git_session_ctx["clone_dir"] = clone_dir
+    in_vscode = git_session_ctx.get("ide") == "VS Code"
+    if in_vscode and not push_scenario:
+        # VS Code can lose a second terminal command, so the directory check runs in this one.
+        q_clone_dir = shlex.quote(clone_dir)
+        clone_command += (
+            f" && {{ test -d {q_clone_dir} || "
+            f"{{ echo 'VIP: the cloned directory is missing'; false; }}; }}"
+        )
     if push_scenario:
         # A push scenario clones as the first stage of its single terminal command.
         git_session_ctx["clone_command"] = clone_command
@@ -467,6 +475,7 @@ def _do_clone(
         timeout=_TIMEOUT_GIT_NETWORK,
         readback_lang=readback_lang,
     )
+    git_session_ctx["clone_dir_checked"] = in_vscode
     return clone_dir
 
 
@@ -594,9 +603,10 @@ def push_positron(page: Page, git_session_ctx: dict, git_cfg, _wb_git_cleanup_st
 @then("the cloned repository directory exists")
 def cloned_dir_exists(page: Page, git_session_ctx: dict):
     clone_dir = git_session_ctx["clone_dir"]
-    ide = git_session_ctx.get("ide", "RStudio")
-    lang = "python" if ide == "VS Code" else "r"
-    assert file_exists(page, clone_dir, lang=lang), (
+    if git_session_ctx.get("clone_dir_checked"):
+        # The clone command tested the directory itself and fails the clone step without it.
+        return
+    assert file_exists(page, clone_dir, lang="r"), (
         f"Cloned repository directory {clone_dir!r} does not exist on the server. "
         "Check that git clone succeeded and the repository is accessible."
     )
