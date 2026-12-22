@@ -703,3 +703,39 @@ def test_the_push_plan_gets_the_time_of_its_four_network_operations(monkeypatch)
     ctx = {"clone_dir": "/tmp/w/repo", "branch": "vip-1", "stamp": 1}
     git_ops._do_push(object(), ctx, _FakeGitCfg("https://h/r.git", "t"), "r", {"pending": []})
     assert seen == [4 * git_ops._TIMEOUT_GIT_NETWORK]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs the step's command in a POSIX shell")
+@pytest.mark.parametrize("seeded", [False, True])
+def test_the_pane_branch_is_pushed_from_an_empty_and_a_seeded_repository(
+    monkeypatch, tmp_path, seeded
+):
+    def git(*args):
+        done = subprocess.run(
+            ["git", "-c", "user.email=a@b", "-c", "user.name=n", *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        return done.stdout
+
+    def run(page, cmd, **kwargs):
+        subprocess.run(["bash", "-c", cmd], check=True, capture_output=True)
+        return ""
+
+    remote, clone = tmp_path / "remote.git", tmp_path / "clone"
+    git("init", "-q", "--bare", str(remote))
+    if seeded:
+        git("init", "-q", str(tmp_path / "seed"))
+        git("-C", str(tmp_path / "seed"), "commit", "-q", "--allow-empty", "-m", "first")
+        git("-C", str(tmp_path / "seed"), "push", "-q", str(remote), "HEAD:refs/heads/main")
+        git("-C", str(remote), "symbolic-ref", "HEAD", "refs/heads/main")
+    monkeypatch.setattr(git_ops, "terminal_run", run)
+    ctx = {"clone_dir": str(clone), "clone_command": f"git clone -q {remote} {clone}"}
+    cfg = _FakeGitCfg("https://git.example.com/vip/repo.git", "tok")
+    git_ops.tracked_branch_rstudio(object(), ctx, cfg, {"pending": []}, None)
+    subjects = git("-C", str(remote), "log", "--format=%s", ctx["branch"]).split("\n")
+    assert subjects[0] == ("first" if seeded else "vip seed commit")
+    upstream = git("-C", str(clone), "rev-parse", "--abbrev-ref", "@{upstream}")
+    assert upstream.strip() == f"origin/{ctx['branch']}"

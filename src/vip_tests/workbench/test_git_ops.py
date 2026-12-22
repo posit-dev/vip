@@ -731,8 +731,12 @@ def tracked_branch_rstudio(
         "pane-branch",
         f"{clone_prefix}{setup} && cd {q_clone_dir} && git config user.email vip@posit.co && "
         f"git config user.name VIP && "
-        f"git checkout -b {q_branch} && GIT_TERMINAL_PROMPT=0 git push -u origin {q_branch}",
-        timeout=_TIMEOUT_GIT_NETWORK,
+        # An empty repository leaves the new branch without a commit, and that cannot be pushed.
+        f"git checkout -b {q_branch} && {{ git rev-parse -q --verify HEAD > /dev/null || "
+        f"git commit -q --allow-empty -m 'vip seed commit'; }} && "
+        f"GIT_TERMINAL_PROMPT=0 git push -u origin {q_branch}",
+        # The command holds a clone and a push.
+        timeout=2 * _TIMEOUT_GIT_NETWORK,
         readback_lang="r",
         token=git_cfg.token,
     )
