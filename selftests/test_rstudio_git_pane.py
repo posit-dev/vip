@@ -14,9 +14,11 @@ from vip_tests.workbench.pages.rstudio_git_pane import (
     ReviewChangesWindow,
     RStudioGitPane,
     capture_on_failure,
+    credential_env_setup,
     credential_helper_setup,
     credential_helper_teardown,
     open_project_expr,
+    save_snapshot,
 )
 
 
@@ -43,7 +45,7 @@ class TestCredentialHelper:
         assert 'printf %s "$VIP_GIT_TOKEN" > .git/vip-git-token' in cmd
         assert cmd.count("sekret123") == 1
         assert "x-token-auth:sekret123" not in cmd
-        assert cmd.rstrip().endswith("unset VIP_GIT_TOKEN")
+        assert "unset" not in cmd
 
     def test_setup_writes_an_owner_only_file_and_a_repo_local_helper(self):
         cmd = credential_helper_setup(self.CLONE, "t")
@@ -234,6 +236,30 @@ class TestDiagnosticsRedaction:
         with pytest.raises(AssertionError) as caught:
             review._finish_progress(1000)
         assert "sekret123" not in str(caught.value)
+
+
+class TestDiagnosticsDirectoryErrors:
+    def test_an_unwritable_directory_does_not_abort_a_passing_step(self, tmp_path: Path):
+        blocker = tmp_path / "file"
+        blocker.write_text("x", encoding="utf-8")
+        save_snapshot(MagicMock(), "step", blocker / "sub")
+
+    def test_an_unwritable_directory_keeps_the_original_failure(self, tmp_path: Path):
+        blocker = tmp_path / "file"
+        blocker.write_text("x", encoding="utf-8")
+        with (
+            pytest.raises(AssertionError, match="boom"),
+            capture_on_failure(MagicMock(), "step", blocker / "sub"),
+        ):
+            raise RuntimeError("boom")
+
+
+class TestCredentialEnvSetup:
+    def test_exports_the_token_and_the_env_credential_helper(self):
+        cmd = credential_env_setup("sekret123")
+        assert cmd.startswith("export VIP_GIT_TOKEN=sekret123; ")
+        assert "GIT_CONFIG_KEY_1=credential.helper" in cmd
+        assert cmd.count("sekret123") == 1
 
 
 class TestCaptureOnFailure:

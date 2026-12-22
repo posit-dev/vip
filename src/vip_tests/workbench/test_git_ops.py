@@ -51,6 +51,7 @@ from vip_tests.workbench.pages import RStudioSession, VSCodeSession
 from vip_tests.workbench.pages.rstudio_git_pane import (
     ReviewChangesWindow,
     capture_on_failure,
+    credential_env_setup,
     credential_helper_setup,
     credential_helper_teardown,
     open_project_expr,
@@ -563,8 +564,32 @@ def push_positron(page: Page, git_session_ctx: dict, git_cfg, _wb_git_cleanup_st
 _TIMEOUT_PROJECT_OPEN = int(180_000 * timeout_scale())
 
 
+def _remove_pane_credentials(page: Page, git_session_ctx: dict) -> None:
+    """Remove the repo-local helper and token file if the scenario left them behind."""
+    clone_dir = git_session_ctx.pop("credential_clone", None)
+    if not clone_dir:
+        return
+    try:
+        terminal_run(page, credential_helper_teardown(clone_dir), timeout=30_000, readback_lang="r")
+    except Exception:  # noqa: BLE001 - best-effort teardown: the session may already be gone
+        pass
+
+
+@pytest.fixture
+def _pane_credential_cleanup(page: Page, git_session_ctx: dict):
+    """Finalizer for the Git pane scenario's token file, run before the page is torn down."""
+    yield
+    _remove_pane_credentials(page, git_session_ctx)
+
+
 @when("I create a branch that tracks the remote in the RStudio terminal")
-def tracked_branch_rstudio(page: Page, git_session_ctx: dict, git_cfg, _wb_git_cleanup_state: dict):
+def tracked_branch_rstudio(
+    page: Page,
+    git_session_ctx: dict,
+    git_cfg,
+    _wb_git_cleanup_state: dict,
+    _pane_credential_cleanup,
+):
     """Clone if still deferred, then branch and push with upstream set for the pane's Push."""
     clone_dir = git_session_ctx["clone_dir"]
     branch = _make_branch_name()
@@ -573,13 +598,18 @@ def tracked_branch_rstudio(page: Page, git_session_ctx: dict, git_cfg, _wb_git_c
     q_branch = shlex.quote(branch)
     # A scenario that supports pushing defers its clone to the first command that needs it.
     clone_command = git_session_ctx.pop("clone_command", None)
-    clone_prefix = f"{clone_command} && " if clone_command else ""
+    # The clone has no credentials of its own, so it reads the token from the environment first.
+    clone_prefix = (
+        f"{credential_env_setup(git_cfg.token)}{clone_command} && " if clone_command else ""
+    )
     # Registered before the push so a later failure still leaves the branch to the safety net.
     auth_url = _inject_token_into_url(git_cfg.clone_url, git_cfg.token)
     _wb_git_cleanup_state["pending"].append((auth_url, branch))
     # The clone of a push scenario carries no credentials, and the Git pane's own Git calls run in
     # the session with no token in its environment, so the clone gets a repo-local helper.
     setup = credential_helper_setup(clone_dir, git_cfg.token)
+    # Marked before the command runs, so the finalizer removes the token file even if it fails.
+    git_session_ctx["credential_clone"] = clone_dir
     terminal_run(
         page,
         f"{clone_prefix}{setup} && cd {q_clone_dir} && git config user.email vip@posit.co && "
@@ -729,6 +759,7 @@ def _delete_remote_branch(
         # No push command ran (the Git pane scenario pushes through the IDE), so delete here.
         if not _delete_branch_in_session(page, git_session_ctx, readback_lang):
             return
+        git_session_ctx.pop("credential_clone", None)
     else:
         # The delete ran as the last stage of the push command. If it did not succeed, the
         # branch stays registered and the session-level safety net tries again.

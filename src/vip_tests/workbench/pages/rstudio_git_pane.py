@@ -28,6 +28,7 @@ from pathlib import Path
 from playwright.sync_api import Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
+from vip_tests.workbench import git_plan
 from vip_tests.workbench.git_diagnostics import redact
 from vip_tests.workbench.pages.console_pane import ConsolePaneSelectors
 
@@ -70,7 +71,9 @@ def credential_helper_setup(clone_dir: str, token: str) -> str:
     The Git pane runs Git inside the RStudio session, which has no token in its environment, so the
     helper reads the token from an owner-only file in the clone's ``.git`` directory. Like the push
     plan, the command takes the token through ``VIP_GIT_TOKEN`` set by a shell builtin, so it is
-    never an argument of a program, and it unsets the variable once the file is written.
+    never an argument of a program. The variable stays set for the rest of the same command, whose
+    own Git calls use the environment helper from ``credential_env_setup`` (it resets the repo-local
+    helper while it is active); later commands and the Git pane use the repo-local one.
     """
     if not _SAFE_PATH.match(clone_dir):
         raise ValueError(f"unsafe clone directory for a credential helper: {clone_dir!r}")
@@ -82,7 +85,7 @@ def credential_helper_setup(clone_dir: str, token: str) -> str:
         f"cd {clone_dir} && export VIP_GIT_TOKEN={shlex.quote(token)} && "
         f'(umask 077 && printf %s "$VIP_GIT_TOKEN" > {TOKEN_FILE}) && '
         "git config --replace-all credential.helper '' && "
-        f"git config --add credential.helper {shlex.quote(helper)} && unset VIP_GIT_TOKEN"
+        f"git config --add credential.helper {shlex.quote(helper)}"
     )
 
 
@@ -253,9 +256,22 @@ def save_snapshot(page: Page, label: str, directory: Path | None = None) -> None
     _save_diagnostics(page, label, directory)
 
 
+def credential_env_setup(token: str) -> str:
+    """Shell prefix that lets the commands after it authenticate with *token* from the environment.
+
+    It is the same mechanism the push plan uses (``VIP_GIT_TOKEN`` plus a credential helper set
+    through ``GIT_CONFIG_*``), so a clone that runs before the repo-local helper exists can read a
+    private repository. Both are builtins and environment, never an argument of a program.
+    """
+    return f"export VIP_GIT_TOKEN={shlex.quote(token)}; {git_plan._CREDENTIAL_SETUP}; "
+
+
 def _save_diagnostics(page: Page, label: str, directory: Path | None) -> str:
     target = directory if directory is not None else DIAGNOSTICS_DIR
-    target.mkdir(parents=True, exist_ok=True)
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return f"Diagnostics unavailable: {exc!r}"
     stamp = f"{label.replace(' ', '-')}-{time.time_ns()}"
     lines = [f"Diagnostics saved under {target}:"]
     try:
