@@ -556,8 +556,9 @@ jobs:
           resolved-version: ${{ steps.version.outputs.resolved }}
           url: ${{ steps.workbench.outputs.WORKBENCH_URL }}
 
+      # A start that failed has already undone what it created.
       - name: Stop Git server
-        if: ${{ always() && env.SUITE == 'full' }}
+        if: ${{ always() && env.SUITE == 'full' && steps.gitserver.outcome == 'success' }}
         env:
           CID: ${{ steps.workbench.outputs.CONTAINER_ID }}
         run: bash scripts/ci/git-server.sh down "${CID}"

@@ -1132,7 +1132,9 @@ def _open_file_in_vscode_editor(
     _dismiss_workspace_trust(page, timeout=timeout, deadline=deadline)
 
 
-def _read_vscode_editor_text(page: Page, timeout: int = 30_000) -> str:
+def _read_vscode_editor_text(
+    page: Page, timeout: int = 30_000, deadline: float | None = None
+) -> str:
     """Return the inner text of the active Monaco editor view-lines.
 
     Monaco *virtualizes* ``.view-lines``: only the lines in the current viewport
@@ -1141,10 +1143,10 @@ def _read_vscode_editor_text(page: Page, timeout: int = 30_000) -> str:
     marker is scrolled out of view and never appears in ``.view-lines`` --
     terminal_run then polls until timeout despite the command having finished.
     Jump to the end of the file first so the final lines (with the marker) are
-    the ones rendered.
+    the ones rendered. With *deadline* both waits are also capped by the time left until then.
     """
     loc = page.locator(".editor-instance .view-lines").first
-    expect(loc).to_be_visible(timeout=timeout)
+    expect(loc).to_be_visible(timeout=_step_timeout(timeout, deadline))
     # Ctrl+End moves the cursor to the file's end, scrolling the last lines into
     # the rendered viewport. Meta+End covers the macOS keybinding.
     try:
@@ -1153,7 +1155,7 @@ def _read_vscode_editor_text(page: Page, timeout: int = 30_000) -> str:
     except Exception:  # noqa: BLE001
         pass
     page.wait_for_timeout(150)
-    return loc.inner_text()
+    return loc.inner_text(timeout=_step_timeout(timeout, deadline))
 
 
 def _close_active_editor(page: Page) -> None:
@@ -1291,15 +1293,17 @@ def _capture_wrapper(cmd: str, tmpfile: str, done_marker: str, donefile: str | N
     (``umask 077`` applies to the ``: >`` that makes them, not to *cmd*), since command output can
     hold credentials and /tmp is shared. The whole
     line does nothing when the capture file already exists, so typing it a second time after a
-    first submission that did start cannot run *cmd* twice.
+    first submission that did start cannot run *cmd* twice. An exit trap in the subshell records
+    the status, so it is written even in a shell with ``set -e`` on, which ends at a failure.
     """
     precreate = f"( umask 077; : > {tmpfile}"
-    done = f'echo "{done_marker}:$rc" >> {tmpfile}'
+    done = f'rc=$?; echo "{done_marker}:$rc" >> {tmpfile}'
     if donefile:
         precreate += f"; : > {donefile}"
         done += f'; echo "{done_marker}:$rc" >| {donefile}'
     return (
-        f"if [ ! -e {tmpfile} ]; then {precreate} ); ( {cmd} ) >| {tmpfile} 2>&1; rc=$?; {done}; fi"
+        f"if [ ! -e {tmpfile} ]; then {precreate} ); "
+        f"( trap '{done}' EXIT; {cmd} ) >| {tmpfile} 2>&1; fi"
     )
 
 
@@ -1434,11 +1438,11 @@ def _step_timeout(timeout: int, deadline: float | None) -> int:
     return timeout if deadline is None else min(timeout, _delivery_step_ms(deadline))
 
 
-def _active_editor_label(page: Page) -> str | None:
+def _active_editor_label(page: Page, deadline: float | None = None) -> str | None:
     """The file name on the active editor tab, or None when it cannot be read."""
     try:
         label = page.locator(".tabs-container .tab.active .label-name").first.inner_text(
-            timeout=1_000
+            timeout=_step_timeout(1_000, deadline)
         )
     except Exception:  # noqa: BLE001 - an unreadable tab label leaves the check inconclusive
         return None
@@ -1462,8 +1466,8 @@ def _confirm_vscode_delivery(
     while True:
         try:
             _open_file_in_vscode_editor(page, tmpfile, deadline=deadline)
-            _read_vscode_editor_text(page, timeout=_delivery_step_ms(deadline))
-            label = _active_editor_label(page)
+            _read_vscode_editor_text(page, deadline=deadline)
+            label = _active_editor_label(page, deadline=deadline)
             expected = tmpfile.rsplit("/", 1)[-1]
             if label != expected:
                 raise ExecError(
@@ -1837,8 +1841,9 @@ def positron_shell_run(
 
     """
     done_marker = f"VIP_DONE_{uuid.uuid4().hex}"
-    tmpfile, _ = _capture_paths(tag)
-    shell_cmd = _capture_wrapper(cmd, tmpfile, done_marker)
+    # The done file is not read here; CI diagnostics use it to report the exit status alone.
+    tmpfile, donefile = _capture_paths(tag)
+    shell_cmd = _capture_wrapper(cmd, tmpfile, done_marker, donefile)
     # Launch through whichever console is active, as read_file does.
     if _positron_console_language(page, timeout) == "r":
         positron_eval_r(page, _r_launch_expr(shell_cmd), timeout=timeout)
@@ -1930,6 +1935,11 @@ def file_exists(page: Page, path: str, timeout: int = 30_000, *, lang: str = "r"
     return "TRUE" in result
 
 
+def _read_file_python_expr(path: str) -> str:
+    """The Python expression that prints *path*, or nothing when it does not exist."""
+    return f'print(open("{path}").read() if __import__("os").path.exists("{path}") else "")'
+
+
 def read_file(page: Page, path: str, timeout: int = 30_000, *, lang: str = "r") -> str:
     """Read the contents of *path* from the Workbench server via a console expression.
 
@@ -1961,7 +1971,9 @@ def read_file(page: Page, path: str, timeout: int = 30_000, *, lang: str = "r") 
         if _positron_console_language(page, timeout) == "r":
             return positron_eval_r(page, _read_file_r_expr(path), timeout=timeout)
         # Simple expression (no compound block) so it runs on one line in IPython.
-        return positron_eval_python(page, f'print(open("{path}").read())', timeout=timeout)
+        # A file that does not exist yet reads as empty, as on the R path: an error would drop
+        # the end marker and use up the whole timeout.
+        return positron_eval_python(page, _read_file_python_expr(path), timeout=timeout)
     if ide == "vscode":
         return read_file_via_vscode_editor(page, path, timeout=timeout)
     # RStudio (and unknown — fall back to RStudio R path)

@@ -181,7 +181,7 @@ def test_branch_and_commit_only_plan_and_push_runs_one_terminal_command(monkeypa
 
     git_ops._do_push(object(), ctx, cfg, "python", state)
     assert len(calls) == 1
-    assert calls[0][1] == git_ops._TIMEOUT_GIT_NETWORK
+    assert calls[0][1] == git_ops._TIMEOUT_GIT_PLAN
     assert state["pending"] == [("https://git.example.com/vip/repo.git", "tok", branch)]
 
     git_ops._delete_remote_branch(object(), ctx, cfg, "python", state)
@@ -679,3 +679,27 @@ def test_a_failed_or_missing_delete_saves_a_snapshot_without_failing_the_push(mo
     with pytest.raises(AssertionError, match="was not deleted"):
         git_ops._delete_remote_branch(object(), ctx, cfg, "r", state)
     assert len(state["pending"]) == 1
+
+
+def test_a_bad_git_config_count_does_not_break_the_leftover_cleanup(monkeypatch):
+    warnings: list[str] = []
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "not-a-number")
+    monkeypatch.setattr(git_ops, "warn", warnings.append)
+    git_ops._delete_leftover_branch("https://h/r.git", "tok-x", "vip-1")
+    assert len(warnings) == 1
+    assert "vip-1" in warnings[0]
+    assert "tok-x" not in warnings[0]
+
+
+def test_the_push_plan_gets_the_time_of_its_four_network_operations(monkeypatch):
+    seen: list[int] = []
+
+    def fake_run(page, cmd, timeout=0, **kwargs):
+        seen.append(timeout)
+        stages = "".join(f"{n}:0:;;" for n in (*git_ops_plan.REQUIRED_STAGES, "delete"))
+        return f"@@VIP:{stages}@@END"
+
+    monkeypatch.setattr(git_ops, "terminal_run", fake_run)
+    ctx = {"clone_dir": "/tmp/w/repo", "branch": "vip-1", "stamp": 1}
+    git_ops._do_push(object(), ctx, _FakeGitCfg("https://h/r.git", "t"), "r", {"pending": []})
+    assert seen == [4 * git_ops._TIMEOUT_GIT_NETWORK]

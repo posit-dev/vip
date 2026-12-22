@@ -41,6 +41,16 @@ MADE_ATTACH=0
 CERT_PATH="/usr/local/share/ca-certificates/${NAME}.crt"
 OWNER_MARK="${CERT_PATH}.vip-owner"
 
+# Put on the container and network `up` creates; `down` removes only what carries it.
+OWNER_LABEL="co.posit.vip.git-server"
+
+# True when the docker object $1 (container or network) named $NAME was created by `up`.
+owned() {
+  local labels=".Labels"
+  if [ "$1" = container ]; then labels=".Config.Labels"; fi
+  [ "$(docker "$1" inspect -f "{{index ${labels} \"${OWNER_LABEL}\"}}" "${NAME}" 2> /dev/null)" = "${NAME}" ]
+}
+
 # Take the certificate back out of the container's trust store, but only if this tool put it
 # there: `up` writes the owner marker right before it installs the certificate, so a
 # certificate that was already in place (and `up` refused to overwrite) has no marker. The
@@ -91,9 +101,9 @@ up() {
   # Gitea runs as an unprivileged user inside the container and has to read both.
   chmod 644 "${scratch}/certs/key.pem" "${scratch}/certs/cert.pem"
 
-  docker network create "${NAME}" > /dev/null
+  docker network create --label "${OWNER_LABEL}=${NAME}" "${NAME}" > /dev/null
   MADE_NETWORK=1
-  docker create --name "${NAME}" --network "${NAME}" --network-alias "${GIT_HOST}" \
+  docker create --name "${NAME}" --label "${OWNER_LABEL}=${NAME}" --network "${NAME}" --network-alias "${GIT_HOST}" \
     --tmpfs /data:uid=1000,gid=1000 \
     -e GITEA__security__INSTALL_LOCK=true \
     -e GITEA__database__DB_TYPE=sqlite3 \
@@ -165,11 +175,19 @@ down() {
   local workbench="${1:?usage: git-server.sh down <workbench-container>}"
   local rc=0
   untrust "${workbench}" || rc=1
-  docker network disconnect -f "${NAME}" "${workbench}" > /dev/null 2>&1 || true
-  docker rm -f "${NAME}" > /dev/null 2>&1 || true
-  if ! docker network rm "${NAME}" > /dev/null 2>&1 && docker network inspect "${NAME}" > /dev/null 2>&1; then
-    echo "could not remove the network ${NAME}; a container is still attached" >&2
-    rc=1
+  if owned container; then
+    docker rm -f "${NAME}" > /dev/null 2>&1 || true
+  elif docker container inspect "${NAME}" > /dev/null 2>&1; then
+    echo "left the container ${NAME} alone; this script did not create it" >&2
+  fi
+  if owned network; then
+    docker network disconnect -f "${NAME}" "${workbench}" > /dev/null 2>&1 || true
+    if ! docker network rm "${NAME}" > /dev/null 2>&1; then
+      echo "could not remove the network ${NAME}; a container is still attached" >&2
+      rc=1
+    fi
+  elif docker network inspect "${NAME}" > /dev/null 2>&1; then
+    echo "left the network ${NAME} alone; this script did not create it" >&2
   fi
   return "${rc}"
 }

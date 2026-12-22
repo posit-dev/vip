@@ -13,6 +13,8 @@ import json
 import os
 import re
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from vip_tests.workbench.naming import current_worker_id
@@ -66,6 +68,21 @@ def redact(text: str, token: str = "") -> str:
         if value:
             text = text.replace(value, "***")
     return _RESULT_TAIL.sub("***", text)
+
+
+@contextmanager
+def hidden_locals(config, *, active: bool = True) -> Iterator[None]:
+    """Turn pytest's ``--showlocals`` off inside the block when *active*.
+
+    A traceback with local variables would print the token and the commands that hold it.
+    """
+    before = config.option.showlocals
+    if active:
+        config.option.showlocals = False
+    try:
+        yield
+    finally:
+        config.option.showlocals = before
 
 
 def diagnostics_root() -> Path:

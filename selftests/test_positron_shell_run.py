@@ -124,6 +124,7 @@ class TestPositronShellRun:
         assert len(launched) == 1
         assert "system2" in launched[0]
         assert "VIP_DONE_deadbeef" in launched[0]
+        assert ">| /tmp/vip_done_deadbeef.txt" in launched[0]
 
     def test_a_non_zero_exit_raises_with_the_output(self, monkeypatch):
         self._patch(monkeypatch, ["boom\nVIP_DONE_deadbeef:3"])
