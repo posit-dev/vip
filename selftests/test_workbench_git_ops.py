@@ -519,7 +519,7 @@ def test_a_failed_delete_stage_fails_the_final_step_and_keeps_the_branch_queued(
     }
     state = {"pending": [("https://h/r.git", "tok", "vip-1")]}
     with pytest.raises(AssertionError) as exc:
-        git_ops._delete_remote_branch(object(), ctx, object(), "r", state)
+        git_ops._delete_remote_branch(object(), ctx, _FakeGitCfg("https://h/r.git"), "r", state)
     assert "not deleted" in str(exc.value)
     assert "tok@" not in str(exc.value)
     assert state["pending"] == [("https://h/r.git", "tok", "vip-1")]
@@ -528,7 +528,11 @@ def test_a_failed_delete_stage_fails_the_final_step_and_keeps_the_branch_queued(
 def test_a_missing_delete_stage_fails_the_final_step():
     with pytest.raises(AssertionError, match="did not report"):
         git_ops._delete_remote_branch(
-            object(), {"branch": "vip-1", "stages": {}}, object(), "r", {"pending": []}
+            object(),
+            {"branch": "vip-1", "stages": {}},
+            _FakeGitCfg("https://h/r.git"),
+            "r",
+            {"pending": []},
         )
 
 
@@ -595,7 +599,9 @@ def test_a_failed_push_stage_saves_a_snapshot(monkeypatch):
     monkeypatch.setattr(
         git_ops,
         "save_terminal_diagnostics",
-        lambda page, label, cmd, error, *, authenticated: saved.append((label, authenticated)),
+        lambda page, label, cmd, error, *, authenticated, token: saved.append(
+            (label, authenticated)
+        ),
     )
     ctx = {"clone_dir": "/tmp/x/repo", "branch": "vip-1", "stamp": 1}
     with pytest.raises(AssertionError, match="push"):
@@ -611,14 +617,16 @@ class TestSaveWorkspacePreference:
 
         monkeypatch.setattr(git_ops, "rstudio_eval", fake_eval)
         monkeypatch.setattr(
-            git_ops, "wait_for_git_pane", pane or (lambda page, timeout: events.append("pane"))
+            git_ops,
+            "wait_for_git_pane",
+            pane or (lambda page, timeout: events.append("pane")),
         )
 
     def test_opening_the_project_restores_the_users_preference(self, monkeypatch):
         events: list[str] = []
         self._patch(monkeypatch, events)
         ctx = {"clone_dir": "/tmp/x/repo"}
-        git_ops.open_clone_as_project(object(), ctx)
+        git_ops.open_clone_as_project(object(), ctx, _FakeGitCfg("https://h/r.git", "tok"))
         assert "readRStudioPreference" in events[0]
         assert "'never'" in events[1]
         assert events[2] == "pane"
@@ -634,7 +642,7 @@ class TestSaveWorkspacePreference:
         self._patch(monkeypatch, events, no_pane)
         ctx = {"clone_dir": "/tmp/x/repo"}
         with pytest.raises(AssertionError, match="no pane"):
-            git_ops.open_clone_as_project(object(), ctx)
+            git_ops.open_clone_as_project(object(), ctx, _FakeGitCfg("https://h/r.git", "tok"))
         assert ctx["save_workspace"] == "ask"
         git_ops._restore_save_workspace(object(), ctx)
         assert "'save_workspace', 'ask'" in events[-1]
@@ -653,3 +661,21 @@ def test_a_failed_pane_setup_command_hides_the_token(monkeypatch):
         git_ops.tracked_branch_rstudio(object(), ctx, cfg, {"pending": []}, None)
     assert "status 128" in str(exc.value)
     assert "sekret123" not in str(exc.value)
+
+
+@pytest.mark.parametrize("delete", ["delete:1:ZGVuaWVk;;", ""])
+def test_a_failed_or_missing_delete_saves_a_snapshot_without_failing_the_push(monkeypatch, delete):
+    stages = "".join(f"{n}:0:;;" for n in git_ops_plan.REQUIRED_STAGES)
+    monkeypatch.setattr(git_ops, "terminal_run", lambda *a, **k: f"@@VIP:{stages}{delete}@@END")
+    saved: list[str] = []
+    monkeypatch.setattr(
+        git_ops, "save_terminal_diagnostics", lambda page, label, *a, **k: saved.append(label)
+    )
+    ctx = {"clone_dir": "/tmp/w/repo", "branch": "vip-1", "stamp": 1}
+    cfg = _FakeGitCfg("https://git.example.com/vip/repo.git", "tok-x")
+    state: dict = {"pending": []}
+    git_ops._do_push(object(), ctx, cfg, "r", state)
+    assert saved == ["push-delete"]
+    with pytest.raises(AssertionError, match="was not deleted"):
+        git_ops._delete_remote_branch(object(), ctx, cfg, "r", state)
+    assert len(state["pending"]) == 1

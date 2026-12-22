@@ -48,7 +48,10 @@ def _helper_key(url: str) -> str:
     """The config key that scopes a credential helper to *url*'s scheme, host and port."""
     parsed = urlparse(url)
     port = f":{parsed.port}" if parsed.port else ""
-    return f"credential.{parsed.scheme}://{parsed.hostname}{port}.helper"
+    host = parsed.hostname or ""
+    if ":" in host:  # urlparse drops the brackets of an IPv6 address
+        host = f"[{host}]"
+    return f"credential.{parsed.scheme}://{host}{port}.helper"
 
 
 def credential_env(
@@ -84,10 +87,14 @@ def credential_setup(url: str, token: str) -> str:
 
 
 def _stage(name: str, command: str, guard: str, after: str = "") -> str:
-    """One stage: run *command* if *guard* holds and append its result to ``$res``."""
+    """One stage: run *command* if *guard* holds and append its result to ``$res``.
+
+    The status is taken in an ``||`` clause, so a failing stage does not end a shell that has
+    ``set -e`` on before the result line and the remote delete.
+    """
     return (
         f"if {guard}; then "
-        f"o=$( ( {command} ) 2>&1 ); rc=$?; "
+        f"rc=0; o=$( ( {command} ) 2>&1 ) || rc=$?; "
         f'res="${{res}}{name}:$rc:{_TAIL_PIPELINE}{_SEPARATOR}"; '
         f'if [ "$rc" -ne 0 ]; then ok=0; fi; {after}'
         "fi"
@@ -173,6 +180,14 @@ def parse_stages(output: str) -> dict[str, tuple[int, str]]:
         if len(parts) == 3 and parts[1].isdigit():
             results[parts[0]] = (int(parts[1]), _decode_tail(parts[2]))
     return results
+
+
+def delete_problem(results: dict[str, tuple[int, str]]) -> str | None:
+    """Describe a remote delete that failed or never reported, else None."""
+    if "delete" not in results:
+        return "the delete stage did not report"
+    code, tail = results["delete"]
+    return f"git exited with status {code}: {tail}" if code != 0 else None
 
 
 def first_failure(results: dict[str, tuple[int, str]], with_clone: bool = False) -> str | None:

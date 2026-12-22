@@ -389,7 +389,7 @@ jobs:
 
       # When a terminal command in an IDE session times out, the page snapshot is saved by
       # the test (git-ops-diagnostics/). This adds what only the server can say: whether
-      # the capture and done files exist, what they hold, what git processes are still
+      # the capture and done files exist, the exit status, what git processes are still
       # running, and what the Git server logged.
       - name: Collect Git test diagnostics from the containers
         if: ${{ always() && env.SUITE == 'full' }}
@@ -401,14 +401,19 @@ jobs:
           mkdir -p git-ops-diagnostics
           {
             # Only the Git scenarios' own files (terminal_run tags their names "git"), read as
-            # the test user that made them, regular files only, so no link is followed.
+            # the test user that made them, regular files only, so no link is followed. A capture
+            # file is only listed: it holds Git output in base64, where the token scrub below
+            # cannot find it. A done file holds nothing but its marker and the exit status.
             for i in $(seq 0 $((${WORKERS:-0} - 1))); do
               echo "--- capture and done files of ${WB_USER}-gw${i} (newest first)"
               docker exec -u "${WB_USER}-gw${i}" "${CID}" sh -c '
                 find /tmp -maxdepth 1 -type f -user "$(id -un)" \
                   \( -name "vip_term_git_*" -o -name "vip_done_git_*" \) \
                   -printf "%T@ %p\n" 2>/dev/null | sort -rn | head -12 | cut -d" " -f2- |
-                while read -r f; do echo "== $(ls -l "$f")"; tail -c 1500 "$f"; echo; done'
+                while read -r f; do
+                  echo "== $(ls -l "$f")"
+                  case "$f" in /tmp/vip_done_git_*) tail -c 200 "$f"; echo ;; esac
+                done'
             done
             echo "--- git and shell processes"
             docker exec "${CID}" sh -c 'ps -eo pid,user,etime,stat,args | grep -E "git|bash|ssh|askpass" | grep -v grep | head -40'

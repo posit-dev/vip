@@ -43,12 +43,18 @@ OWNER_MARK="${CERT_PATH}.vip-owner"
 
 # Take the certificate back out of the container's trust store, but only if this tool put it
 # there: `up` writes the owner marker right before it installs the certificate, so a
-# certificate that was already in place (and `up` refused to overwrite) has no marker.
+# certificate that was already in place (and `up` refused to overwrite) has no marker. The
+# marker goes last, so a refresh that failed is reported and the next `down` tries it again.
+# A container that no longer exists has nothing to undo.
 untrust() {
   local workbench="$1"
-  docker exec "${workbench}" sh -c \
-    'if [ -e "$2" ]; then rm -f "$1" "$2"; update-ca-certificates --fresh > /dev/null 2>&1; fi' \
-    _ "${CERT_PATH}" "${OWNER_MARK}" > /dev/null 2>&1 || true
+  if ! docker container inspect "${workbench}" > /dev/null 2>&1; then return 0; fi
+  if ! docker exec "${workbench}" sh -c \
+    'if [ -e "$2" ]; then rm -f "$1" && update-ca-certificates --fresh > /dev/null 2>&1 && rm -f "$2"; fi' \
+    _ "${CERT_PATH}" "${OWNER_MARK}" > /dev/null 2>&1; then
+    echo "could not take the certificate out of the trust store of ${workbench}" >&2
+    return 1
+  fi
 }
 
 up_exit() {
@@ -56,7 +62,7 @@ up_exit() {
   trap - EXIT
   if [ -n "${SCRATCH_DIR}" ]; then rm -rf -- "${SCRATCH_DIR}"; fi
   if [ "${rc}" -ne 0 ]; then
-    if [ "${MADE_TRUST}" = 1 ]; then untrust "${WORKBENCH}"; fi
+    if [ "${MADE_TRUST}" = 1 ]; then untrust "${WORKBENCH}" || true; fi
     if [ "${MADE_ATTACH}" = 1 ]; then
       docker network disconnect -f "${NAME}" "${WORKBENCH}" > /dev/null 2>&1 || true
     fi
@@ -157,13 +163,15 @@ up() {
 
 down() {
   local workbench="${1:?usage: git-server.sh down <workbench-container>}"
-  untrust "${workbench}"
+  local rc=0
+  untrust "${workbench}" || rc=1
   docker network disconnect -f "${NAME}" "${workbench}" > /dev/null 2>&1 || true
   docker rm -f "${NAME}" > /dev/null 2>&1 || true
   if ! docker network rm "${NAME}" > /dev/null 2>&1 && docker network inspect "${NAME}" > /dev/null 2>&1; then
     echo "could not remove the network ${NAME}; a container is still attached" >&2
-    return 1
+    rc=1
   fi
+  return "${rc}"
 }
 
 case "${1:-}" in

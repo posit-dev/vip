@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -134,3 +136,38 @@ def test_a_step_that_used_a_credential_saves_no_rendered_text(tmp_path, monkeypa
     data = json.loads((out / "snapshot.json").read_text(encoding="utf-8"))
     assert data["xterm_rows"] == "2 element(s), text not saved"
     assert data["open_tabs"] == ["a.py"]
+
+
+def test_redact_hides_the_literal_token_in_any_text(monkeypatch):
+    monkeypatch.setenv("VIP_GIT_TOKEN", "env-s3cret")
+    text = "remote: bad credential cfg-s3cret, or env-s3cret"
+    assert git_diagnostics.redact(text, "cfg-s3cret") == "remote: bad credential ***, or ***"
+
+
+def test_redact_hides_the_encoded_output_tails_of_a_result_line(monkeypatch):
+    monkeypatch.delenv("VIP_GIT_TOKEN", raising=False)
+    tail = base64.b64encode(b"password=s3cret").decode()
+    redacted = git_diagnostics.redact(f"@@VIP:clone:0:;;push:128:{tail};;@@END")
+    assert redacted == "@@VIP:clone:0:;;push:128:***;;@@END"
+
+
+def test_the_snapshot_and_the_error_hide_a_token_that_is_only_in_the_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("VIP_DIAGNOSTICS_DIR", str(tmp_path))
+    monkeypatch.delenv("VIP_GIT_TOKEN", raising=False)
+
+    def boom(page, cmd, **kwargs):
+        raise ExecError("the IDE said cfg-s3cret is wrong")
+
+    monkeypatch.setattr(git_ops, "terminal_run", boom)
+    with pytest.raises(ExecError) as caught:
+        git_ops._git_terminal(_FakePage(), "push", "echo cfg-s3cret", token="cfg-s3cret")
+    assert "cfg-s3cret" not in str(caught.value)
+    (saved,) = tmp_path.glob("*-push-*/snapshot.json")
+    assert "cfg-s3cret" not in saved.read_text(encoding="utf-8")
+
+
+def test_redact_stays_fast_on_a_long_base64_run():
+    text = "A" * 400_000
+    started = time.monotonic()
+    assert git_diagnostics.redact(text) == text
+    assert time.monotonic() - started < 5
