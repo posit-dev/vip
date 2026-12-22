@@ -130,9 +130,7 @@ def test_branch_and_commit_only_plan_and_push_runs_one_terminal_command(monkeypa
     git_ops._do_push(object(), ctx, cfg, "python", state)
     assert len(calls) == 1
     assert calls[0][1] == git_ops._TIMEOUT_GIT_NETWORK
-    assert state["pending"] == [
-        ("https://x-token-auth:tok@git.example.com:443/vip/repo.git".replace(":443", ""), branch)
-    ]
+    assert state["pending"] == [("https://git.example.com/vip/repo.git", "tok", branch)]
 
     git_ops._delete_remote_branch(object(), ctx, cfg, "python", state)
     assert len(calls) == 1
@@ -159,7 +157,7 @@ class TestGitPaneScenarioCleanup:
             git_ops.tracked_branch_rstudio(object(), ctx, cfg, {"pending": []}, None)
         cmd = commands[0]
         assert cmd.index("export VIP_GIT_TOKEN=tok") < cmd.index("git clone")
-        assert cmd.index("GIT_CONFIG_KEY_1=credential.helper") < cmd.index("git clone")
+        assert cmd.index("credential.https://git.example.com.helper") < cmd.index("git clone")
         assert cmd.index("git clone") < cmd.index(".git/vip-git-token")
         assert "x-token-auth:tok@" not in cmd
         assert ctx["credential_clone"] == "/tmp/vip_git_gw0/repo"
@@ -167,7 +165,7 @@ class TestGitPaneScenarioCleanup:
     def test_the_finalizer_removes_the_token_file_a_failed_scenario_left(self, monkeypatch):
         calls: list[str] = []
         monkeypatch.setattr(git_ops, "terminal_run", lambda page, cmd, **k: calls.append(cmd) or "")
-        ctx = {"credential_clone": "/tmp/vip_git_gw0/repo"}
+        ctx = {"credential_clone": "/tmp/vip_git_gw0/repo", "credential_url": "https://h/r.git"}
         git_ops._remove_pane_credentials(object(), ctx)
         assert "rm -f /tmp/vip_git_gw0/repo/.git/vip-git-token" in calls[0]
         assert "credential_clone" not in ctx
@@ -175,8 +173,13 @@ class TestGitPaneScenarioCleanup:
     def test_the_finalizer_does_nothing_after_a_clean_delete(self, monkeypatch):
         calls: list[str] = []
         monkeypatch.setattr(git_ops, "terminal_run", lambda page, cmd, **k: calls.append(cmd) or "")
-        ctx = {"clone_dir": "/tmp/vip_git_gw0/repo", "branch": "vip-1", "credential_clone": "/x"}
-        state = {"pending": [("https://x-token-auth:tok@h/r.git", "vip-1")]}
+        ctx = {
+            "clone_dir": "/tmp/vip_git_gw0/repo",
+            "branch": "vip-1",
+            "credential_clone": "/x",
+            "credential_url": "https://h/r.git",
+        }
+        state = {"pending": [("https://h/r.git", "tok", "vip-1")]}
         git_ops._delete_remote_branch(
             object(), ctx, _FakeGitCfg("https://h/r.git", "tok"), "r", state
         )
@@ -189,10 +192,17 @@ class TestGitPaneScenarioCleanup:
             raise RuntimeError("page closed")
 
         monkeypatch.setattr(git_ops, "terminal_run", dead)
-        git_ops._remove_pane_credentials(object(), {"credential_clone": "/tmp/vip_git_gw0/repo"})
+        git_ops._remove_pane_credentials(
+            object(),
+            {"credential_clone": "/tmp/vip_git_gw0/repo", "credential_url": "https://h/r.git"},
+        )
 
     def _ctx(self):
-        return {"clone_dir": "/tmp/vip_git_gw0/repo", "branch": "vip-1"}
+        return {
+            "clone_dir": "/tmp/vip_git_gw0/repo",
+            "branch": "vip-1",
+            "credential_url": "https://h/r.git",
+        }
 
     def test_tracked_branch_registers_the_branch_before_pushing(self, monkeypatch):
         state: dict = {"pending": []}
@@ -210,20 +220,20 @@ class TestGitPaneScenarioCleanup:
         with pytest.raises(git_ops.ExecError):
             git_ops.tracked_branch_rstudio(object(), ctx, cfg, state, None)
         assert len(seen[0]) == 1
-        assert seen[0][0][1] == ctx["branch"]
+        assert seen[0][0][2] == ctx["branch"]
         assert state["pending"] == seen[0]
         assert "set-url" not in commands[0]
         assert "x-token-auth:tok@" not in commands[0]
-        assert "credential.helper" in commands[0]
+        assert "credential.https://git.example.com.helper" in commands[0]
 
     def test_delete_step_removes_the_helper_and_token_file(self, monkeypatch):
         calls: list[str] = []
         monkeypatch.setattr(git_ops, "terminal_run", lambda page, cmd, **k: calls.append(cmd) or "")
-        state = {"pending": [("https://x-token-auth:tok@h/r.git", "vip-1")]}
+        state = {"pending": [("https://h/r.git", "tok", "vip-1")]}
         git_ops._delete_remote_branch(
             object(), self._ctx(), _FakeGitCfg("https://h/r.git", "tok"), "r", state
         )
-        assert "config --unset-all credential.helper" in calls[0]
+        assert "config --unset-all credential.https://h.helper" in calls[0]
         assert "rm -f /tmp/vip_git_gw0/repo/.git/vip-git-token" in calls[0]
         assert calls[0].rstrip().endswith("exit $rc")
 
@@ -231,7 +241,7 @@ class TestGitPaneScenarioCleanup:
         calls: list[str] = []
         monkeypatch.setattr(git_ops, "terminal_run", lambda page, cmd, **k: calls.append(cmd) or "")
         ctx = self._ctx()
-        state = {"pending": [("https://x-token-auth:tok@h/r.git", "vip-1")]}
+        state = {"pending": [("https://h/r.git", "tok", "vip-1")]}
         git_ops._delete_remote_branch(
             object(), ctx, _FakeGitCfg("https://h/r.git", "tok"), "r", state
         )
@@ -245,11 +255,12 @@ class TestGitPaneScenarioCleanup:
 
         monkeypatch.setattr(git_ops, "terminal_run", failing)
         monkeypatch.setattr(git_ops, "save_terminal_diagnostics", lambda *a, **k: None)
-        state = {"pending": [("https://x-token-auth:tok@h/r.git", "vip-1")]}
-        git_ops._delete_remote_branch(
-            object(), self._ctx(), _FakeGitCfg("https://h/r.git", "tok"), "r", state
-        )
-        assert state["pending"] == [("https://x-token-auth:tok@h/r.git", "vip-1")]
+        state = {"pending": [("https://h/r.git", "tok", "vip-1")]}
+        with pytest.raises(AssertionError, match="was not deleted"):
+            git_ops._delete_remote_branch(
+                object(), self._ctx(), _FakeGitCfg("https://h/r.git", "tok"), "r", state
+            )
+        assert state["pending"] == [("https://h/r.git", "tok", "vip-1")]
 
 
 def test_a_failed_stage_names_the_stage_and_hides_the_token(monkeypatch):
@@ -419,3 +430,61 @@ def test_the_positron_push_runs_through_the_r_console_and_other_ides_use_the_ter
         ctx = {"clone_dir": "/tmp/x/repo", "branch": "vip-1", "stamp": 1, "ide": ide}
         git_ops._do_push(object(), ctx, cfg, "r", {"pending": []})
     assert seen == ["r-console", "terminal", "terminal"]
+
+
+def test_git_terminal_re_raises_only_the_redacted_message(monkeypatch):
+    def boom(page, cmd, **kwargs):
+        raise git_ops.ExecError(
+            f"command {cmd!r} exited with status 128: https://x-token-auth:sekret@h/r.git"
+        )
+
+    monkeypatch.setattr(git_ops, "terminal_run", boom)
+    monkeypatch.setattr(git_ops, "save_terminal_diagnostics", lambda *a, **k: None)
+    with pytest.raises(git_ops.ExecError) as exc:
+        git_ops._git_terminal(object(), "clone", "git clone https://x-token-auth:sekret@h/r.git")
+    assert "sekret" not in str(exc.value)
+    assert exc.value.__cause__ is None
+
+
+def test_a_failed_delete_stage_fails_the_final_step_and_keeps_the_branch_queued():
+    ctx = {
+        "branch": "vip-1",
+        "stages": {"delete": (1, "denied for https://x-token-auth:tok@h/r.git")},
+    }
+    state = {"pending": [("https://h/r.git", "tok", "vip-1")]}
+    with pytest.raises(AssertionError) as exc:
+        git_ops._delete_remote_branch(object(), ctx, object(), "r", state)
+    assert "not deleted" in str(exc.value)
+    assert "tok@" not in str(exc.value)
+    assert state["pending"] == [("https://h/r.git", "tok", "vip-1")]
+
+
+def test_a_missing_delete_stage_fails_the_final_step():
+    with pytest.raises(AssertionError, match="did not report"):
+        git_ops._delete_remote_branch(
+            object(), {"branch": "vip-1", "stages": {}}, object(), "r", {"pending": []}
+        )
+
+
+def test_the_clone_only_command_uses_a_clean_url_and_the_credential_helper(monkeypatch):
+    captured: dict = {}
+    monkeypatch.setattr(
+        git_ops, "terminal_run", lambda page, cmd, **kw: captured.setdefault("cmd", cmd) and ""
+    )
+    cfg = _FakeGitCfg("https://git.example.com:3000/vip/repo.git", "tok-clone")
+    git_ops._do_clone(object(), {}, cfg, "r", workdir="/tmp/w")
+    cmd = captured["cmd"]
+    assert "git clone https://git.example.com:3000/vip/repo.git" in cmd
+    assert "x-token-auth:tok-clone@" not in cmd
+    assert cmd.count("tok-clone") == 1
+    assert "export VIP_GIT_TOKEN=tok-clone" in cmd
+
+
+def test_an_anonymous_clone_sets_up_no_credentials(monkeypatch):
+    captured: dict = {}
+    monkeypatch.setattr(
+        git_ops, "terminal_run", lambda page, cmd, **kw: captured.setdefault("cmd", cmd) and ""
+    )
+    cfg = _FakeGitCfg("https://github.com/example/repo.git")
+    git_ops._do_clone(object(), {}, cfg, "r", workdir="/tmp/w")
+    assert "VIP_GIT_TOKEN" not in captured["cmd"]

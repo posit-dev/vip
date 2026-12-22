@@ -1271,8 +1271,10 @@ def _is_first_terminal_command(page: Page) -> bool:
 def _capture_wrapper(cmd: str, tmpfile: str, done_marker: str, donefile: str | None = None) -> str:
     """The one-line shell text that runs *cmd* and records its output and exit status in files.
 
-    The capture files are created owner-only (``umask 077`` applies to the ``: >`` that makes
-    them, not to *cmd*), since command output can hold credentials and /tmp is shared. The whole
+    Both redirects onto the pre-created files use ``>|``, because a shell with ``noclobber`` set
+    refuses a plain ``>`` onto an existing file. The capture files are created owner-only
+    (``umask 077`` applies to the ``: >`` that makes them, not to *cmd*), since command output can
+    hold credentials and /tmp is shared. The whole
     line does nothing when the capture file already exists, so typing it a second time after a
     first submission that did start cannot run *cmd* twice.
     """
@@ -1280,9 +1282,9 @@ def _capture_wrapper(cmd: str, tmpfile: str, done_marker: str, donefile: str | N
     done = f'echo "{done_marker}:$rc" >> {tmpfile}'
     if donefile:
         precreate += f"; : > {donefile}"
-        done += f'; echo "{done_marker}:$rc" > {donefile}'
+        done += f'; echo "{done_marker}:$rc" >| {donefile}'
     return (
-        f"if [ ! -e {tmpfile} ]; then {precreate} ); ( {cmd} ) > {tmpfile} 2>&1; rc=$?; {done}; fi"
+        f"if [ ! -e {tmpfile} ]; then {precreate} ); ( {cmd} ) >| {tmpfile} 2>&1; rc=$?; {done}; fi"
     )
 
 
@@ -1395,14 +1397,27 @@ def _confirm_positron_delivery(page: Page, tmpfile: str, window_s: float | None 
 _DELIVERY_WINDOW_S = 15.0
 
 
+def _active_editor_label(page: Page) -> str | None:
+    """The file name on the active editor tab, or None when it cannot be read."""
+    try:
+        label = page.locator(".tabs-container .tab.active .label-name").first.inner_text(
+            timeout=1_000
+        )
+    except Exception:  # noqa: BLE001 - an unreadable tab label leaves the check inconclusive
+        return None
+    return label.strip() or None
+
+
 def _confirm_vscode_delivery(
     page: Page, tmpfile: str, window_s: float = _DELIVERY_WINDOW_S
 ) -> None:
     """Raise ExecError unless the command's capture file shows up within *window_s*.
 
     The shell creates *tmpfile* as soon as it starts the command, so opening it in the editor
-    succeeds only once the command was really delivered. Failing here reports "not delivered"
-    in seconds instead of the full done-marker timeout.
+    succeeds only once the command was really delivered. The active tab must be that file: with
+    the Open File picker stuck over another tab, reading the editor would read the wrong file and
+    confirm a delivery that never happened. Failing here reports "not delivered" in seconds
+    instead of the full done-marker timeout.
     """
     deadline = time.monotonic() + window_s
     last_error = "no attempt completed"
@@ -1410,6 +1425,12 @@ def _confirm_vscode_delivery(
         try:
             _open_file_in_vscode_editor(page, tmpfile, timeout=3_000)
             _read_vscode_editor_text(page, timeout=3_000)
+            label = _active_editor_label(page)
+            expected = tmpfile.rsplit("/", 1)[-1]
+            if label is not None and label != expected:
+                raise ExecError(
+                    f"the active editor is {label!r}, not the capture file {expected!r}"
+                )
             _close_active_editor(page)
             return
         except Exception as exc:  # noqa: BLE001 - any readback failure means "not seen yet"

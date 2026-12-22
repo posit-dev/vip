@@ -65,15 +65,17 @@ TOKEN_FILE = ".git/vip-git-token"
 _SAFE_PATH = re.compile(r"^[\w./-]+$")
 
 
-def credential_helper_setup(clone_dir: str, token: str) -> str:
+def credential_helper_setup(clone_dir: str, token: str, url: str) -> str:
     """Shell command that gives the clone at *clone_dir* a repo-local credential helper.
 
     The Git pane runs Git inside the RStudio session, which has no token in its environment, so the
     helper reads the token from an owner-only file in the clone's ``.git`` directory. Like the push
     plan, the command takes the token through ``VIP_GIT_TOKEN`` set by a shell builtin, so it is
-    never an argument of a program. The variable stays set for the rest of the same command, whose
-    own Git calls use the environment helper from ``credential_env_setup`` (it resets the repo-local
-    helper while it is active); later commands and the Git pane use the repo-local one.
+    never an argument of a program. Like the push plan's helper, it is registered for the origin of
+    *url* only (``credential.<origin>.helper``), so a request to any other host gets no token. The
+    variable stays set for the rest of the same command, whose own Git calls use the environment
+    helper from ``credential_env_setup`` (it resets the repo-local helper while it is active);
+    later commands and the Git pane use the repo-local one.
     """
     if not _SAFE_PATH.match(clone_dir):
         raise ValueError(f"unsafe clone directory for a credential helper: {clone_dir!r}")
@@ -81,21 +83,21 @@ def credential_helper_setup(clone_dir: str, token: str) -> str:
         "!f() { echo username=x-token-auth; "
         f'echo "password=$(cat {clone_dir}/{TOKEN_FILE})"; }}; f'
     )
+    key = shlex.quote(git_plan._helper_key(url))
     return (
         f"cd {clone_dir} && export VIP_GIT_TOKEN={shlex.quote(token)} && "
         f'(umask 077 && printf %s "$VIP_GIT_TOKEN" > {TOKEN_FILE}) && '
-        "git config --replace-all credential.helper '' && "
-        f"git config --add credential.helper {shlex.quote(helper)}"
+        f"git config --replace-all {key} '' && "
+        f"git config --add {key} {shlex.quote(helper)}"
     )
 
 
-def credential_helper_teardown(clone_dir: str) -> str:
+def credential_helper_teardown(clone_dir: str, url: str) -> str:
     """Shell command that removes the helper and token file that the setup created."""
     if not _SAFE_PATH.match(clone_dir):
         raise ValueError(f"unsafe clone directory for a credential helper: {clone_dir!r}")
-    return (
-        f"git -C {clone_dir} config --unset-all credential.helper; rm -f {clone_dir}/{TOKEN_FILE}"
-    )
+    key = shlex.quote(git_plan._helper_key(url))
+    return f"git -C {clone_dir} config --unset-all {key}; rm -f {clone_dir}/{TOKEN_FILE}"
 
 
 def open_project_expr(path: str) -> str:
@@ -256,14 +258,14 @@ def save_snapshot(page: Page, label: str, directory: Path | None = None) -> None
     _save_diagnostics(page, label, directory)
 
 
-def credential_env_setup(token: str) -> str:
+def credential_env_setup(token: str, url: str) -> str:
     """Shell prefix that lets the commands after it authenticate with *token* from the environment.
 
     It is the same mechanism the push plan uses (``VIP_GIT_TOKEN`` plus a credential helper set
     through ``GIT_CONFIG_*``), so a clone that runs before the repo-local helper exists can read a
     private repository. Both are builtins and environment, never an argument of a program.
     """
-    return f"export VIP_GIT_TOKEN={shlex.quote(token)}; {git_plan._CREDENTIAL_SETUP}; "
+    return f"{git_plan.credential_setup(url, token)}; "
 
 
 def _save_diagnostics(page: Page, label: str, directory: Path | None) -> str:

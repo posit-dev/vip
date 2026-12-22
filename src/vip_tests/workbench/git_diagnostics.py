@@ -55,8 +55,14 @@ def diagnostics_root() -> Path:
     return Path(os.environ.get("VIP_DIAGNOSTICS_DIR", "git-ops-diagnostics"))
 
 
-def save_terminal_diagnostics(page, label: str, command: str, error: str = "") -> Path | None:
-    """Write a snapshot for the failed step *label* and return its directory, or None."""
+def save_terminal_diagnostics(
+    page, label: str, command: str, error: str = "", *, authenticated: bool = True
+) -> Path | None:
+    """Write a snapshot for the failed step *label* and return its directory, or None.
+
+    A screenshot is saved only when the caller says the step used no credential
+    (``authenticated=False``) and no ``VIP_GIT_TOKEN`` is set.
+    """
     try:
         directory = diagnostics_root() / f"{current_worker_id()}-{label}-{time.time_ns()}"
         directory.mkdir(parents=True, exist_ok=True)
@@ -74,7 +80,7 @@ def save_terminal_diagnostics(page, label: str, command: str, error: str = "") -
             report[key] = [redact(t)[-4000:] for t in texts][-6:]
         except Exception as exc:  # noqa: BLE001 - one missing probe must not stop the others
             report[key] = f"{type(exc).__name__}: {exc}"
-    if os.environ.get("VIP_GIT_TOKEN"):
+    if authenticated or os.environ.get("VIP_GIT_TOKEN"):
         # An image cannot be scrubbed, and any editor, terminal or console region can show a
         # credential, so an authenticated run saves the redacted text report only.
         report["screenshot"] = "skipped: the run is authenticated"

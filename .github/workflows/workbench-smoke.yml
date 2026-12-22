@@ -429,13 +429,16 @@ jobs:
 
           token = os.environ["GIT_TOKEN"]
           if not token:
-              sys.exit("no Git token to redact; the Git server step did not produce one")
+              print("no Git token was produced, so there is nothing to redact")
+              sys.exit(0)
+          # Redact whichever files exist: a run that died before writing the JUnit report must
+          # still upload its diagnostics (the push check below fails on the missing report).
           paths = [pathlib.Path("smoke-results.xml")]
           for name in ("git-ops-diagnostics", "git-pane-diagnostics"):
               diagnostics = pathlib.Path(name)
               if diagnostics.is_dir():
                   paths += [p for p in diagnostics.rglob("*") if p.is_file() and p.suffix != ".png"]
-          for path in paths:
+          for path in (p for p in paths if p.is_file()):
               text = path.read_text(encoding="utf-8", errors="replace")
               path.write_text(text.replace(token, "***"), encoding="utf-8")
               if token in path.read_text(encoding="utf-8"):

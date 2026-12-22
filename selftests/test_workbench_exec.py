@@ -904,7 +904,7 @@ class TestTerminalRun:
         # failure (the #439 guarantee).
         assert "rc=$?" in typed_cmd
         assert 'echo "VIP_DONE_deadbeef:$rc" >> ' in typed_cmd
-        assert 'echo "VIP_DONE_deadbeef:$rc" > ' in typed_cmd
+        assert 'echo "VIP_DONE_deadbeef:$rc" >| ' in typed_cmd
 
     def test_returns_output_on_success(self, monkeypatch):
         self._patch_common(monkeypatch)
@@ -935,8 +935,9 @@ class TestTerminalRun:
         exec_mod.terminal_run(page, "command -v python3 || command -v python", timeout=1_000)
 
         typed_cmd = self._typed_cmd(page)
-        assert "( command -v python3 || command -v python ) > /tmp/vip_term_deadbeef.txt 2>&1;" in (
-            typed_cmd
+        assert (
+            "( command -v python3 || command -v python ) >| /tmp/vip_term_deadbeef.txt 2>&1;"
+            in (typed_cmd)
         )
 
     def test_raises_exec_error_immediately_on_nonzero_exit(self, monkeypatch):
@@ -1978,3 +1979,35 @@ def test_the_completion_budget_starts_after_the_delivery_check(monkeypatch):
 
     monkeypatch.setattr(exec_mod, "_confirm_vscode_delivery", slow_confirm)
     exec_mod.terminal_run(MagicMock(), "echo hi", timeout=1_000)
+
+
+class TestWrapperUnderNoclobber:
+    @pytest.mark.skipif(sys.platform == "win32", reason="runs the wrapper in a POSIX shell")
+    def test_the_command_still_runs_when_the_shell_has_noclobber_set(self, tmp_path):
+        tmp, done = tmp_path / "cap.txt", tmp_path / "done.txt"
+        line = exec_mod._capture_wrapper("echo ran", str(tmp), "VIP_DONE_m", str(done))
+        subprocess.run(["bash", "-c", f"set -C; {line}"], check=True)
+        assert "ran" in tmp.read_text(encoding="utf-8")
+        assert done.read_text(encoding="utf-8").strip() == "VIP_DONE_m:0"
+
+
+class TestConfirmChecksTheActiveEditor:
+    def _patch(self, monkeypatch, label):
+        monkeypatch.setattr(exec_mod, "_open_file_in_vscode_editor", lambda *a, **k: None)
+        monkeypatch.setattr(exec_mod, "_read_vscode_editor_text", lambda *a, **k: "text")
+        monkeypatch.setattr(exec_mod, "_close_active_editor", lambda *a, **k: None)
+        monkeypatch.setattr(exec_mod, "_active_editor_label", lambda page: label)
+        monkeypatch.setattr(exec_mod.time, "sleep", lambda s: None)
+
+    def test_the_capture_file_tab_confirms_delivery(self, monkeypatch):
+        self._patch(monkeypatch, "vip_term_abc.txt")
+        exec_mod._confirm_vscode_delivery(MagicMock(), "/tmp/vip_term_abc.txt", window_s=0)
+
+    def test_another_tab_does_not_confirm_delivery(self, monkeypatch):
+        self._patch(monkeypatch, "notes.md")
+        with pytest.raises(exec_mod.ExecError, match="not delivered"):
+            exec_mod._confirm_vscode_delivery(MagicMock(), "/tmp/vip_term_abc.txt", window_s=0)
+
+    def test_an_unreadable_label_leaves_the_check_inconclusive_so_it_confirms(self, monkeypatch):
+        self._patch(monkeypatch, None)
+        exec_mod._confirm_vscode_delivery(MagicMock(), "/tmp/vip_term_abc.txt", window_s=0)

@@ -38,15 +38,25 @@ MADE_CONTAINER=0
 MADE_TRUST=0
 MADE_ATTACH=0
 
+CERT_PATH="/usr/local/share/ca-certificates/${NAME}.crt"
+OWNER_MARK="${CERT_PATH}.vip-owner"
+
+# Take the certificate back out of the container's trust store, but only if this tool put it
+# there: the owner marker is written by `up` right after it installs the certificate, so a
+# certificate that was already in place (and `up` refused to overwrite) has no marker.
+untrust() {
+  local workbench="$1"
+  docker exec "${workbench}" sh -c \
+    'if [ -e "$2" ]; then rm -f "$1" "$2"; update-ca-certificates --fresh > /dev/null 2>&1; fi' \
+    _ "${CERT_PATH}" "${OWNER_MARK}" > /dev/null 2>&1 || true
+}
+
 up_exit() {
   local rc=$?
   trap - EXIT
   if [ -n "${SCRATCH_DIR}" ]; then rm -rf -- "${SCRATCH_DIR}"; fi
   if [ "${rc}" -ne 0 ]; then
-    if [ "${MADE_TRUST}" = 1 ]; then
-      docker exec "${WORKBENCH}" rm -f "/usr/local/share/ca-certificates/${NAME}.crt" > /dev/null 2>&1 || true
-      docker exec "${WORKBENCH}" update-ca-certificates --fresh > /dev/null 2>&1 || true
-    fi
+    if [ "${MADE_TRUST}" = 1 ]; then untrust "${WORKBENCH}"; fi
     if [ "${MADE_ATTACH}" = 1 ]; then
       docker network disconnect -f "${NAME}" "${WORKBENCH}" > /dev/null 2>&1 || true
     fi
@@ -122,10 +132,16 @@ up() {
     -d "{\"name\":\"${GIT_REPO}\",\"auto_init\":true,\"default_branch\":\"main\",\"private\":true}" > /dev/null
 
   # Reach the server by name from the Workbench container and trust its certificate.
+  # An existing file or symlink at that path is not ours to replace.
+  if docker exec "${workbench}" sh -c 'test -e "$1" || test -L "$1"' _ "${CERT_PATH}" > /dev/null 2>&1; then
+    echo "${CERT_PATH} already exists in ${workbench}; refusing to overwrite it" >&2
+    exit 1
+  fi
   docker network connect "${NAME}" "${workbench}"
   MADE_ATTACH=1
   MADE_TRUST=1
-  docker cp "${scratch}/certs/cert.pem" "${workbench}:/usr/local/share/ca-certificates/${NAME}.crt"
+  docker cp "${scratch}/certs/cert.pem" "${workbench}:${CERT_PATH}"
+  docker exec "${workbench}" sh -c 'umask 077; : > "$1"' _ "${OWNER_MARK}"
   docker exec "${workbench}" update-ca-certificates > /dev/null
 
   echo "GIT_CLONE_URL=https://${GIT_HOST}:${GIT_PORT}/${GIT_USER}/${GIT_REPO}.git"
@@ -134,8 +150,7 @@ up() {
 
 down() {
   local workbench="${1:?usage: git-server.sh down <workbench-container>}"
-  docker exec "${workbench}" rm -f "/usr/local/share/ca-certificates/${NAME}.crt" > /dev/null 2>&1 || true
-  docker exec "${workbench}" update-ca-certificates --fresh > /dev/null 2>&1 || true
+  untrust "${workbench}"
   docker network disconnect -f "${NAME}" "${workbench}" > /dev/null 2>&1 || true
   docker rm -f "${NAME}" > /dev/null 2>&1 || true
   if ! docker network rm "${NAME}" > /dev/null 2>&1 && docker network inspect "${NAME}" > /dev/null 2>&1; then
