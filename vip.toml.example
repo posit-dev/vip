@@ -158,6 +158,10 @@ url = "https://workbench.example.com"
 # auth_method = "https-token": set VIP_GIT_TOKEN in the environment (never in
 #   this file); clone and push scenarios run.
 #   export VIP_GIT_TOKEN="ghp_..."
+#   VIP types the token into the test account's terminal or console, so it can stay in
+#   that account's shell or console history. Use a dedicated test account and a
+#   short-lived token that can write to the test repo only.
+#   Never put a username or token in clone_url; VIP refuses such a URL.
 # auth_method = "none": anonymous HTTPS clone of a public repo; no token needed;
 #   only the clone/connectivity scenarios run (push/commit scenarios skip).
 #

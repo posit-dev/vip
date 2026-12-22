@@ -392,15 +392,21 @@ jobs:
         if: ${{ always() && env.SUITE == 'full' }}
         env:
           CID: ${{ steps.workbench.outputs.CONTAINER_ID }}
+          WB_USER: ${{ steps.workbench.outputs.WORKBENCH_USER }}
+          WORKERS: ${{ steps.workers.outputs.count }}
         run: |
           mkdir -p git-ops-diagnostics
           {
-            echo "--- capture and done files (newest first)"
-            docker exec "${CID}" sh -c 'ls -lat /tmp/vip_term_* /tmp/vip_done_* 2>&1 | head -40'
-            echo "--- done files"
-            docker exec "${CID}" sh -c 'for f in $(ls -t /tmp/vip_done_* 2>/dev/null | head -8); do echo "== $f"; cat "$f"; done'
-            echo "--- capture file tails"
-            docker exec "${CID}" sh -c 'for f in $(ls -t /tmp/vip_term_* 2>/dev/null | head -6); do echo "== $f"; tail -c 1500 "$f"; echo; done'
+            # Only the Git scenarios' own files (terminal_run tags their names "git"), read as
+            # the test user that made them, regular files only, so no link is followed.
+            for i in $(seq 0 $((${WORKERS:-0} - 1))); do
+              echo "--- capture and done files of ${WB_USER}-gw${i} (newest first)"
+              docker exec -u "${WB_USER}-gw${i}" "${CID}" sh -c '
+                find /tmp -maxdepth 1 -type f -user "$(id -un)" \
+                  \( -name "vip_term_git_*" -o -name "vip_done_git_*" \) \
+                  -printf "%T@ %p\n" 2>/dev/null | sort -rn | head -12 | cut -d" " -f2- |
+                while read -r f; do echo "== $(ls -l "$f")"; tail -c 1500 "$f"; echo; done'
+            done
             echo "--- git and shell processes"
             docker exec "${CID}" sh -c 'ps -eo pid,user,etime,stat,args | grep -E "git|bash|ssh|askpass" | grep -v grep | head -40'
             echo "--- clone directories"

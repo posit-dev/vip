@@ -13,7 +13,10 @@ without depending on a (possibly flaky) login attempt.
 
 from __future__ import annotations
 
+import os
 import shlex
+import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import NoReturn
@@ -26,6 +29,7 @@ from pytest_bdd import given, scenario, then, when
 
 from vip import attest
 from vip.clients.workbench_pages import Homepage, NewSessionDialog, dismiss_new_session_dialog
+from vip.output import warn
 from vip.timeouts import timeout_scale
 from vip_tests.workbench.conftest import (
     TIMEOUT_DIALOG,
@@ -80,7 +84,7 @@ def _git_terminal(
     False.
     """
     try:
-        return (runner or terminal_run)(page, cmd, **kwargs)
+        return (runner or terminal_run)(page, cmd, tag="git", **kwargs)
     except ExecError as exc:
         save_terminal_diagnostics(page, label, cmd, str(exc), authenticated=authenticated)
         raise ExecError(redact(str(exc))) from None
@@ -189,29 +193,36 @@ def _wb_git_cleanup_state():
     state: dict = {"pending": []}
     yield state
     # Best-effort cleanup using subprocess; Playwright pages are gone by now.
-    import os
-    import subprocess
-
-    from vip.output import warn
-
     for clone_url, token, branch in state["pending"]:
-        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **credential_env(clone_url, token)}
-        try:
-            done = subprocess.run(
-                ["git", "push", clone_url, "--delete", branch],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=30,
-                check=False,
-                env=env,
-            )
-        except Exception:  # noqa: BLE001
-            # Best-effort cleanup — don't mask the original failure/skip.
-            continue
-        if done.returncode != 0:
-            warn(f"Could not delete leftover branch {branch!r}: {redact(done.stderr.strip())}")
+        _delete_leftover_branch(clone_url, token, branch)
+
+
+def _delete_leftover_branch(clone_url: str, token: str, branch: str) -> None:
+    """Delete *branch* from *clone_url* with the local git, warning instead of raising.
+
+    ``git push`` needs a local repository even for an explicit URL, and ``vip verify`` can run
+    outside any checkout, so the delete runs from an empty temporary bare repository.
+    """
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **credential_env(clone_url, token)}
+    try:
+        with tempfile.TemporaryDirectory(prefix="vip-git-cleanup-") as repo:
+            for args in (["init", "-q", "--bare"], ["push", clone_url, "--delete", branch]):
+                done = subprocess.run(
+                    ["git", f"--git-dir={repo}", *args],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=30,
+                    check=False,
+                    env=env,
+                )
+                if done.returncode != 0:
+                    detail = redact(done.stderr.strip())
+                    warn(f"Could not delete leftover branch {branch!r}: {detail}")
+                    return
+    except Exception as exc:  # noqa: BLE001 - cleanup must not mask the original failure/skip
+        warn(f"Could not delete leftover branch {branch!r}: {type(exc).__name__}")
 
 
 # ---------------------------------------------------------------------------
@@ -271,6 +282,13 @@ def git_config_available(vip_config):
             "workbench.git_test.clone_url is empty. "
             "Set clone_url in the [workbench.git_test] block of vip.toml — "
             "a public repo needs only clone_url with auth_method='none' (no token)."
+        )
+    if "@" in _urlparse(cfg.clone_url).netloc:
+        # The URL is not quoted: it holds the credential this check rejects.
+        attest.unproven(
+            "workbench.git_test.clone_url contains a username or password. "
+            "Remove it from the URL and put the token in the VIP_GIT_TOKEN environment "
+            "variable with auth_method='https-token'."
         )
     if _urlparse(cfg.clone_url).scheme != "https":
         attest.unproven(
@@ -531,6 +549,10 @@ def _do_push(
     git_session_ctx["stages"] = results
     problem = first_failure(results, with_clone=bool(clone_command))
     if problem:
+        # The shell command itself succeeded, so _git_terminal took no snapshot of this failure.
+        save_terminal_diagnostics(
+            page, "push-stage", plan, problem, authenticated=bool(git_cfg.token)
+        )
         raise AssertionError(redact(f"git push sequence failed: {problem}"))
 
 

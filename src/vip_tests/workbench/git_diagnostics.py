@@ -30,6 +30,11 @@ _TEXT_PROBES = {
     "dialog": ".monaco-dialog-modal-block",
 }
 
+# Probes whose text cannot hold a typed command: file names on the editor tabs. The others are
+# reduced to a count of visible elements when a credential is in use, because rendered text can
+# wrap the token across rows, where neither redact() nor the workflow's scrubber finds it.
+_CREDENTIAL_FREE_PROBES = frozenset({"open_tabs"})
+
 # Regions that can show the typed command, and so the token, in a screenshot; they are painted
 # over because an image cannot be scrubbed the way the text is.
 _MASKED_SELECTORS = (
@@ -60,9 +65,11 @@ def save_terminal_diagnostics(
 ) -> Path | None:
     """Write a snapshot for the failed step *label* and return its directory, or None.
 
-    A screenshot is saved only when the caller says the step used no credential
-    (``authenticated=False``) and no ``VIP_GIT_TOKEN`` is set.
+    A screenshot and the rendered terminal, console and editor text are saved only when the
+    caller says the step used no credential (``authenticated=False``) and no ``VIP_GIT_TOKEN``
+    is set. Otherwise the report says how many elements each region shows.
     """
+    credential_in_use = authenticated or bool(os.environ.get("VIP_GIT_TOKEN"))
     try:
         directory = diagnostics_root() / f"{current_worker_id()}-{label}-{time.time_ns()}"
         directory.mkdir(parents=True, exist_ok=True)
@@ -76,13 +83,16 @@ def save_terminal_diagnostics(
         report["url_error"] = f"{type(exc).__name__}: {exc}"
     for key, selector in _TEXT_PROBES.items():
         try:
+            if credential_in_use and key not in _CREDENTIAL_FREE_PROBES:
+                report[key] = f"{page.locator(selector).count()} element(s), text not saved"
+                continue
             texts = page.locator(selector).all_inner_texts()
             report[key] = [redact(t)[-4000:] for t in texts][-6:]
         except Exception as exc:  # noqa: BLE001 - one missing probe must not stop the others
             report[key] = f"{type(exc).__name__}: {exc}"
-    if authenticated or os.environ.get("VIP_GIT_TOKEN"):
+    if credential_in_use:
         # An image cannot be scrubbed, and any editor, terminal or console region can show a
-        # credential, so an authenticated run saves the redacted text report only.
+        # credential.
         report["screenshot"] = "skipped: the run is authenticated"
     else:
         _save_screenshot(page, directory, report)

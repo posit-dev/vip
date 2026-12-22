@@ -16,6 +16,7 @@ No live Workbench deployment or Playwright browser is required.
 from __future__ import annotations
 
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -324,6 +325,29 @@ class TestReadFileRExpr:
     def test_embeds_path(self):
         expr = _read_file_r_expr("/tmp/vip_term_abc.txt")
         assert '"/tmp/vip_term_abc.txt"' in expr
+
+    @pytest.mark.skipif(shutil.which("R") is None, reason="needs R")
+    def test_a_missing_file_still_prints_the_end_marker(self, tmp_path):
+        """An R error drops the rest of the typed line, so a readback that runs before the
+        shell creates the capture file must not raise one.
+        """
+        line = exec_mod._wrap_r_expr(
+            _read_file_r_expr((tmp_path / "none.txt").as_posix()), "<<S-1234>>", "<<E-1234>>"
+        )
+        done = subprocess.run(
+            ["R", "--interactive", "--vanilla", "--quiet", "--no-readline"],
+            input=line + "\n",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+        assert _extract_between_markers(done.stdout, "<<S-1234>>", "<<E-1234>>") == ""
+
+    def test_guards_against_a_file_that_does_not_exist_yet(self):
+        assert 'if (file.exists("/tmp/a.txt"))' in _read_file_r_expr("/tmp/a.txt")
 
 
 # ---------------------------------------------------------------------------
@@ -2008,6 +2032,41 @@ class TestConfirmChecksTheActiveEditor:
         with pytest.raises(exec_mod.ExecError, match="not delivered"):
             exec_mod._confirm_vscode_delivery(MagicMock(), "/tmp/vip_term_abc.txt", window_s=0)
 
-    def test_an_unreadable_label_leaves_the_check_inconclusive_so_it_confirms(self, monkeypatch):
+    def test_an_unreadable_label_does_not_confirm_delivery(self, monkeypatch):
         self._patch(monkeypatch, None)
-        exec_mod._confirm_vscode_delivery(MagicMock(), "/tmp/vip_term_abc.txt", window_s=0)
+        with pytest.raises(exec_mod.ExecError, match="not delivered"):
+            exec_mod._confirm_vscode_delivery(MagicMock(), "/tmp/vip_term_abc.txt", window_s=0)
+
+    def test_each_ui_step_gets_only_the_time_left_in_the_window(self, monkeypatch):
+        clock = [0.0]
+        steps: list[int] = []
+        self._patch(monkeypatch, None)
+        monkeypatch.setattr(exec_mod.time, "monotonic", lambda: clock[0])
+
+        def slow_open(page, path, timeout=0):
+            steps.append(timeout)
+            clock[0] += timeout / 1000
+
+        monkeypatch.setattr(exec_mod, "_open_file_in_vscode_editor", slow_open)
+        with pytest.raises(exec_mod.ExecError, match="not delivered"):
+            exec_mod._confirm_vscode_delivery(MagicMock(), "/tmp/vip_term_abc.txt", window_s=5)
+        assert steps == [3_000, 2_000]
+
+
+def test_opening_a_file_passes_the_timeout_to_every_ui_step(monkeypatch):
+    monkeypatch.setattr(exec_mod, "_dismiss_workspace_trust", lambda page: None)
+    page = MagicMock()
+    exec_mod._open_file_in_vscode_editor(page, "/tmp/x.txt", timeout=700)
+    explorer = page.get_by_role.return_value.first.click
+    assert explorer.call_args.kwargs["timeout"] == 700
+    picker = page.locator.return_value
+    assert picker.fill.call_args_list
+    for call in picker.fill.call_args_list + picker.press.call_args_list:
+        assert call.kwargs["timeout"] == 700
+
+
+def test_a_tag_marks_the_capture_file_names():
+    tagged, done = exec_mod._capture_paths("git")
+    assert tagged.startswith("/tmp/vip_term_git_")
+    assert done.startswith("/tmp/vip_done_git_")
+    assert "git" not in exec_mod._capture_paths("")[0]

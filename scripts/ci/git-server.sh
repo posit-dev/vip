@@ -42,7 +42,7 @@ CERT_PATH="/usr/local/share/ca-certificates/${NAME}.crt"
 OWNER_MARK="${CERT_PATH}.vip-owner"
 
 # Take the certificate back out of the container's trust store, but only if this tool put it
-# there: the owner marker is written by `up` right after it installs the certificate, so a
+# there: `up` writes the owner marker right before it installs the certificate, so a
 # certificate that was already in place (and `up` refused to overwrite) has no marker.
 untrust() {
   local workbench="$1"
@@ -68,7 +68,7 @@ up_exit() {
 
 up() {
   local workbench="${1:?usage: git-server.sh up <workbench-container>}"
-  local password token scratch
+  local token scratch
 
   WORKBENCH="${workbench}"
   trap up_exit EXIT
@@ -119,16 +119,18 @@ up() {
     sleep 2
   done
 
-  password=$(openssl rand -hex 16)
+  # Only the token is used, so Gitea picks the password and its output is dropped.
   docker exec -u git "${NAME}" gitea admin user create --admin \
-    --username "${GIT_USER}" --password "${password}" \
+    --username "${GIT_USER}" --random-password \
     --email "${GIT_USER}@example.com" --must-change-password=false > /dev/null
   token=$(docker exec -u git "${NAME}" gitea admin user generate-access-token \
     --username "${GIT_USER}" --token-name vip --scopes all --raw)
 
-  # A repository with one commit, so a clone has a branch to check out.
-  docker exec "${NAME}" curl -skf --max-time 30 -X POST "https://localhost:${GIT_PORT}/api/v1/user/repos" \
-    -H "Authorization: token ${token}" -H "Content-Type: application/json" \
+  # A repository with one commit, so a clone has a branch to check out. curl reads the
+  # Authorization header from stdin, so the token is in no process's arguments.
+  printf 'header = "Authorization: token %s"\n' "${token}" | docker exec -i "${NAME}" \
+    curl -skf --config - --max-time 30 -X POST "https://localhost:${GIT_PORT}/api/v1/user/repos" \
+    -H "Content-Type: application/json" \
     -d "{\"name\":\"${GIT_REPO}\",\"auto_init\":true,\"default_branch\":\"main\",\"private\":true}" > /dev/null
 
   # Reach the server by name from the Workbench container and trust its certificate.
@@ -139,9 +141,14 @@ up() {
   fi
   docker network connect "${NAME}" "${workbench}"
   MADE_ATTACH=1
+  # The marker comes first (noclobber refuses an existing one), so a failure at any later
+  # point leaves a certificate that `untrust` recognises and removes.
+  if ! docker exec "${workbench}" sh -c 'umask 077; set -C; : > "$1"' _ "${OWNER_MARK}"; then
+    echo "could not create ${OWNER_MARK} in ${workbench}" >&2
+    exit 1
+  fi
   MADE_TRUST=1
   docker cp "${scratch}/certs/cert.pem" "${workbench}:${CERT_PATH}"
-  docker exec "${workbench}" sh -c 'umask 077; : > "$1"' _ "${OWNER_MARK}"
   docker exec "${workbench}" update-ca-certificates > /dev/null
 
   echo "GIT_CLONE_URL=https://${GIT_HOST}:${GIT_PORT}/${GIT_USER}/${GIT_REPO}.git"

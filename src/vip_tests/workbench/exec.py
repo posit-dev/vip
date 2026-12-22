@@ -93,8 +93,12 @@ def _read_file_r_expr(path: str) -> str:
     backslash-escaped character vector -- which appends a stray ``"`` to the
     done-marker line (``...:0"``) and makes ``_parse_done_marker`` reject the
     exit code as non-numeric, hanging ``terminal_run`` until timeout.
+
+    A file that does not exist yet reads as empty. ``readLines`` on a missing file is an R
+    error, which discards the rest of the typed line, end marker included, so a readback that
+    ran before the shell created the capture file would wait out its whole timeout.
     """
-    return f'cat(paste(readLines("{path}"), collapse="\\n"))'
+    return f'cat(if (file.exists("{path}")) paste(readLines("{path}"), collapse="\\n"))'
 
 
 def _wrap_python_expr_inline(expr: str, start: str, end: str) -> str:
@@ -1016,7 +1020,7 @@ def positron_eval_python(page: Page, expr: str, timeout: int = 30_000) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _focus_explorer(page: Page) -> None:
+def _focus_explorer(page: Page, timeout: int = 30_000) -> None:
     """Click the Explorer activity-bar tab to move focus off the terminal.
 
     When the terminal has focus, ``Meta+Shift+P`` / ``Control+Shift+P`` is
@@ -1024,11 +1028,13 @@ def _focus_explorer(page: Page) -> None:
     Explorer first reliably defocuses the terminal.
     """
     try:
-        page.get_by_role("tab", name=re.compile(r"Explorer", re.I)).first.click()
+        page.get_by_role("tab", name=re.compile(r"Explorer", re.I)).first.click(timeout=timeout)
     except Exception:  # noqa: BLE001
         # Fallback: click the first action item in the activity bar.
         try:
-            page.locator(".activitybar .actions-container .action-item").first.click()
+            page.locator(".activitybar .actions-container .action-item").first.click(
+                timeout=timeout
+            )
         except Exception:  # noqa: BLE001
             pass
 
@@ -1090,9 +1096,9 @@ def _run_palette_command(page: Page, command: str, timeout: int = 30_000) -> Non
         page.keyboard.press(f"{fallback}+Shift+P")
         pal.wait_for(state="visible", timeout=timeout)
 
-    pal.fill(f">{command}")
+    pal.fill(f">{command}", timeout=timeout)
     page.wait_for_timeout(300)
-    pal.press("Enter")
+    pal.press("Enter", timeout=timeout)
     page.wait_for_timeout(300)
 
 
@@ -1103,15 +1109,15 @@ def _open_file_in_vscode_editor(page: Page, abspath: str, timeout: int = 30_000)
     path into the path input.  Dismisses the Workspace Trust dialog afterward.
     The shortcut for the browser's platform is tried first, the other as a fallback.
     """
-    _focus_explorer(page)
+    _focus_explorer(page, timeout=timeout)
 
     _run_palette_command(page, "File: Open File", timeout=timeout)
 
     fp = page.locator(".quick-input-box input")
     fp.wait_for(state="visible", timeout=timeout)
-    fp.fill(abspath)
+    fp.fill(abspath, timeout=timeout)
     page.wait_for_timeout(300)
-    fp.press("Enter")
+    fp.press("Enter", timeout=timeout)
     page.wait_for_timeout(500)
 
     _dismiss_workspace_trust(page)
@@ -1391,10 +1397,27 @@ def _confirm_positron_delivery(page: Page, tmpfile: str, window_s: float | None 
         time.sleep(1.0)
 
 
+def _capture_paths(tag: str) -> tuple[str, str]:
+    """Unique (capture file, done file) paths in /tmp, with *tag* in the names when given."""
+    uid = uuid.uuid4().hex
+    infix = f"{tag}_" if tag else ""
+    return f"/tmp/vip_term_{infix}{uid}.txt", f"/tmp/vip_done_{infix}{uid}.txt"
+
+
 # How long a VS Code terminal command has to create its capture file before terminal_run
 # reports it as not delivered. The redirect creates the file the moment the shell starts the
 # command, so a file still missing after this window means the shell never received the line.
 _DELIVERY_WINDOW_S = 15.0
+
+# The cap and the floor, in milliseconds, on one UI step of a delivery check attempt.
+_DELIVERY_STEP_MS = 3_000
+_DELIVERY_STEP_FLOOR_MS = 250
+
+
+def _delivery_step_ms(deadline: float) -> int:
+    """The timeout for one UI step: what is left until *deadline*, within the cap and floor."""
+    left_ms = int((deadline - time.monotonic()) * 1000)
+    return max(_DELIVERY_STEP_FLOOR_MS, min(_DELIVERY_STEP_MS, left_ms))
 
 
 def _active_editor_label(page: Page) -> str | None:
@@ -1416,18 +1439,19 @@ def _confirm_vscode_delivery(
     The shell creates *tmpfile* as soon as it starts the command, so opening it in the editor
     succeeds only once the command was really delivered. The active tab must be that file: with
     the Open File picker stuck over another tab, reading the editor would read the wrong file and
-    confirm a delivery that never happened. Failing here reports "not delivered" in seconds
-    instead of the full done-marker timeout.
+    confirm a delivery that never happened, and a tab label that cannot be read confirms nothing
+    either. Every UI step is capped by the time left in the window. Failing here reports
+    "not delivered" in seconds instead of the full done-marker timeout.
     """
     deadline = time.monotonic() + window_s
     last_error = "no attempt completed"
     while True:
         try:
-            _open_file_in_vscode_editor(page, tmpfile, timeout=3_000)
-            _read_vscode_editor_text(page, timeout=3_000)
+            _open_file_in_vscode_editor(page, tmpfile, timeout=_delivery_step_ms(deadline))
+            _read_vscode_editor_text(page, timeout=_delivery_step_ms(deadline))
             label = _active_editor_label(page)
             expected = tmpfile.rsplit("/", 1)[-1]
-            if label is not None and label != expected:
+            if label != expected:
                 raise ExecError(
                     f"the active editor is {label!r}, not the capture file {expected!r}"
                 )
@@ -1505,6 +1529,7 @@ def terminal_run(
     timeout: int = 30_000,
     *,
     readback_lang: str = "r",
+    tag: str = "",
 ) -> str:
     """Run a shell command in the IDE terminal using redirect + readback.
 
@@ -1539,6 +1564,7 @@ def terminal_run(
         readback_lang: ``"r"`` (default) reads back via the R console;
             ``"python"`` reads back via the Python REPL.  Pass ``"python"``
             for pure VS Code sessions without Positron.
+        tag: Word put in the capture file names, so a caller's files can be told apart.
 
     Returns:
         Captured stdout/stderr of the command as a string.
@@ -1558,8 +1584,6 @@ def terminal_run(
 
     """
     done_marker = f"VIP_DONE_{uuid.uuid4().hex}"
-    uid = uuid.uuid4().hex
-    tmpfile = f"/tmp/vip_term_{uid}.txt"
     # Separate one-line sentinel file holding only the done marker + exit code.
     # The VS Code readback opens files in the Monaco editor, which *virtualizes*
     # long content (only the viewport renders), so on a long log the marker --
@@ -1567,7 +1591,7 @@ def terminal_run(
     # timing out a command that actually finished. Polling a dedicated one-line
     # file sidesteps virtualization entirely; the full output is read from
     # tmpfile once the marker appears.
-    donefile = f"/tmp/vip_done_{uid}.txt"
+    tmpfile, donefile = _capture_paths(tag)
     # Wrap *cmd* in a subshell so the ``> {tmpfile}`` redirect captures the
     # entire command's stdout/stderr regardless of any ``||`` / ``&&`` / ``;``
     # inside *cmd*. Without the group, shell precedence binds the redirect to
@@ -1785,6 +1809,7 @@ def positron_shell_run(
     timeout: int = 30_000,
     *,
     readback_lang: str = "r",
+    tag: str = "",
 ) -> str:
     """Run a shell command from Positron's R console and return its captured output.
 
@@ -1798,7 +1823,7 @@ def positron_shell_run(
 
     """
     done_marker = f"VIP_DONE_{uuid.uuid4().hex}"
-    tmpfile = f"/tmp/vip_term_{uuid.uuid4().hex}.txt"
+    tmpfile, _ = _capture_paths(tag)
     shell_cmd = _capture_wrapper(cmd, tmpfile, done_marker)
     # Launch through whichever console is active, as read_file does.
     if _positron_console_language(page, timeout) == "r":

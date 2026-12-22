@@ -27,10 +27,10 @@ class _Locator:
     def wait_for(self, state, timeout):
         self._page.log.append(("wait_for", self._selector))
 
-    def fill(self, text):
+    def fill(self, text, timeout=None):
         self._page.log.append(("fill", text))
 
-    def press(self, key):
+    def press(self, key, timeout=None):
         self._page.log.append(("locator-press", key))
 
     def focus(self):
@@ -120,6 +120,7 @@ def test_vscode_delivery_confirmed_when_the_capture_file_opens(monkeypatch):
     )
     monkeypatch.setattr(exec_mod, "_read_vscode_editor_text", lambda p, timeout=0: "")
     monkeypatch.setattr(exec_mod, "_close_active_editor", lambda p: None)
+    monkeypatch.setattr(exec_mod, "_active_editor_label", lambda p: "vip_term_x.txt")
     exec_mod._confirm_vscode_delivery(_FakePage(), "/tmp/vip_term_x.txt", window_s=5)
     assert opened == ["/tmp/vip_term_x.txt"]
 
