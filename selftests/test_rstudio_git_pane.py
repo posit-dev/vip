@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import traceback
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -221,7 +222,7 @@ class TestDiagnosticsRedaction:
     def _page(self):
         window = MagicMock()
         window.url = "https://example.com/popup"
-        window.content.return_value = f"<pre>{self.TOKEN_URL}</pre>"
+        window.evaluate.return_value = f"<pre>{self.TOKEN_URL}</pre>"
         window.locator.return_value.aria_snapshot.return_value = f"- text: {self.TOKEN_URL}"
         page = MagicMock()
         page.context.pages = [window]
@@ -234,6 +235,45 @@ class TestDiagnosticsRedaction:
         assert "sekret123" not in str(caught.value)
         for path in tmp_path.iterdir():
             assert "sekret123" not in path.read_text(encoding="utf-8")
+
+    def test_the_printed_traceback_never_holds_the_token(self, tmp_path: Path):
+        page, _ = self._page()
+        with (
+            pytest.raises(AssertionError) as caught,
+            capture_on_failure(page, "step", tmp_path, token="plain-tok"),
+        ):
+            raise RuntimeError(f"clone {self.TOKEN_URL} failed with plain-tok")
+        text = "".join(traceback.format_exception(caught.value))
+        assert "clone https" in text
+        # The source lines of this test are part of the traceback, so look for the raised message.
+        assert "failed with plain-tok')" not in text
+        assert "sekret123" not in text
+
+    def test_a_token_from_the_config_file_is_masked_and_stops_the_screenshot(self, tmp_path: Path):
+        page, window = self._page()
+        window.evaluate.return_value = "<pre>plain-tok</pre>"
+        window.locator.return_value.aria_snapshot.return_value = "- text: plain-tok"
+        save_snapshot(page, "step", tmp_path, token="plain-tok")
+        window.screenshot.assert_not_called()
+        assert len(list(tmp_path.iterdir())) == 2
+        for path in tmp_path.iterdir():
+            assert "plain-tok" not in path.read_text(encoding="utf-8")
+
+    def test_the_console_and_terminal_are_left_out_of_the_saved_text(self, tmp_path: Path):
+        page, window = self._page()
+        save_snapshot(page, "step", tmp_path)
+        window.content.assert_not_called()
+        scripts = [call.args for call in window.evaluate.call_args_list]
+        regions = "#rstudio_workbench_panel_console, #rstudio_shell_widget, .xterm"
+        assert [args[1:] for args in scripts] == [(regions,), (regions,), ()]
+        assert "node.remove()" in scripts[0][0]
+        assert "aria-hidden" in scripts[1][0]
+
+    def test_hidden_regions_are_restored_when_the_snapshot_fails(self, tmp_path: Path):
+        page, window = self._page()
+        window.locator.return_value.aria_snapshot.side_effect = RuntimeError("closed")
+        save_snapshot(page, "step", tmp_path)
+        assert "removeAttribute('data-vip-aria-hidden')" in window.evaluate.call_args.args[0]
 
     def test_no_screenshot_is_taken_when_a_token_is_set(self, tmp_path: Path, monkeypatch):
         monkeypatch.setenv("VIP_GIT_TOKEN", "sekret123")
@@ -294,7 +334,7 @@ class TestCaptureOnFailure:
     def _page(self):
         window = MagicMock()
         window.url = "https://example.com/popup"
-        window.content.return_value = "<html></html>"
+        window.evaluate.return_value = "<html></html>"
         window.locator.return_value.aria_snapshot.return_value = "- button 'Commit'"
         page = MagicMock()
         page.context.pages = [window]
@@ -315,7 +355,7 @@ class TestCaptureOnFailure:
             raise RuntimeError("boom")
         assert "button 'Commit'" in str(caught.value)
         assert "boom" in str(caught.value)
-        assert isinstance(caught.value.__cause__, RuntimeError)
+        assert caught.value.__cause__ is None
         suffixes = sorted(p.name.split("window0")[1] for p in tmp_path.iterdir())
         assert suffixes == [".aria.txt", ".html"]
         window.screenshot.assert_called_once()

@@ -34,9 +34,25 @@ from vip_tests.workbench.pages.console_pane import ConsolePaneSelectors
 
 DIAGNOSTICS_DIR = Path("git-pane-diagnostics")
 
-# Regions that can show the typed command, and so the token, in a screenshot taken when no
-# token is set; with a token set no screenshot is taken, because an image cannot be scrubbed.
+# Regions that can show the typed command, and so the token. They are left out of the saved HTML and
+# accessibility snapshot, because a terminal can split the token across elements where no text
+# search finds it, and painted over in a screenshot, which is taken only when no token is in use.
 _MASKED_SELECTORS = (ConsolePaneSelectors.OUTPUT, ConsolePaneSelectors.SHELL, ".xterm")
+
+_HTML_WITHOUT_JS = """selector => {
+  const copy = document.documentElement.cloneNode(true);
+  copy.querySelectorAll(selector).forEach(node => node.remove());
+  return copy.outerHTML;
+}"""
+_HIDE_JS = """selector => document.querySelectorAll(selector).forEach(node => {
+  node.setAttribute('data-vip-aria-hidden', node.getAttribute('aria-hidden') ?? '');
+  node.setAttribute('aria-hidden', 'true');
+})"""
+_UNHIDE_JS = """() => document.querySelectorAll('[data-vip-aria-hidden]').forEach(node => {
+  const before = node.getAttribute('data-vip-aria-hidden');
+  if (before) node.setAttribute('aria-hidden', before); else node.removeAttribute('aria-hidden');
+  node.removeAttribute('data-vip-aria-hidden');
+})"""
 
 # A progress dialog that reports one of these never completed the Git command.
 _FAILURE_MARKERS = ("fatal:", "error:", "rejected", "authentication failed")
@@ -160,10 +176,10 @@ class ReviewChangesWindow:
         self.window = window
 
     @classmethod
-    def open(cls, page: Page, timeout: int) -> ReviewChangesWindow:
+    def open(cls, page: Page, timeout: int, token: str = "") -> ReviewChangesWindow:
         """Select the Git tab, click Commit and return the window it opens."""
         select_git_tab(page, timeout)
-        save_snapshot(page, "git-tab-selected")
+        save_snapshot(page, "git-tab-selected", token=token)
         with page.context.expect_page(timeout=timeout) as opened:
             page.locator(RStudioGitPane.COMMIT_BUTTON).click(timeout=timeout)
         window = opened.value
@@ -250,25 +266,33 @@ class ReviewChangesWindow:
 
 
 @contextmanager
-def capture_on_failure(page: Page, label: str, directory: Path | None = None) -> Iterator[None]:
+def capture_on_failure(
+    page: Page, label: str, directory: Path | None = None, *, token: str = ""
+) -> Iterator[None]:
     """Save a screenshot, HTML and accessibility snapshot of every open window on failure.
 
     The files go to *directory* (default ``git-pane-diagnostics/``) and the
     accessibility snapshots are repeated in the raised message, so the CI log
-    alone shows the real roles and names. The original exception is re-raised as
-    an ``AssertionError`` chained from it.
+    alone shows the real roles and names. The original exception is replaced by an
+    ``AssertionError`` that quotes it with *token* masked; it is not chained, because
+    pytest would print the unmasked original above it.
     """
     try:
         yield
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - any failure is re-raised below with the token masked
         raise AssertionError(
-            redact(f"{label} failed: {exc!r}\n{_save_diagnostics(page, label, directory)}")
-        ) from exc
+            redact(
+                f"{label} failed: {exc!r}\n{_save_diagnostics(page, label, directory, token)}",
+                token,
+            )
+        ) from None
 
 
-def save_snapshot(page: Page, label: str, directory: Path | None = None) -> None:
+def save_snapshot(
+    page: Page, label: str, directory: Path | None = None, *, token: str = ""
+) -> None:
     """Save the diagnostics files for a passing step, so a run shows the real DOM at that point."""
-    _save_diagnostics(page, label, directory)
+    _save_diagnostics(page, label, directory, token)
 
 
 def credential_env_setup(token: str, url: str) -> str:
@@ -281,7 +305,19 @@ def credential_env_setup(token: str, url: str) -> str:
     return f"{git_plan.credential_setup(url, token)}; "
 
 
-def _save_diagnostics(page: Page, label: str, directory: Path | None) -> str:
+def _page_text(window: Page, token: str) -> tuple[str, str]:
+    """Return the HTML and accessibility snapshot of *window* without the masked regions."""
+    selector = ", ".join(_MASKED_SELECTORS)
+    html = window.evaluate(_HTML_WITHOUT_JS, selector)
+    window.evaluate(_HIDE_JS, selector)
+    try:
+        snapshot = window.locator("body").aria_snapshot()
+    finally:
+        window.evaluate(_UNHIDE_JS)
+    return redact(html, token), redact(snapshot, token)
+
+
+def _save_diagnostics(page: Page, label: str, directory: Path | None, token: str = "") -> str:
     target = directory if directory is not None else DIAGNOSTICS_DIR
     try:
         target.mkdir(parents=True, exist_ok=True)
@@ -296,14 +332,14 @@ def _save_diagnostics(page: Page, label: str, directory: Path | None) -> str:
     for index, window in enumerate(windows):
         base = target / f"{stamp}-window{index}"
         try:
-            if not os.environ.get("VIP_GIT_TOKEN"):
+            if not (token or os.environ.get("VIP_GIT_TOKEN")):
                 window.screenshot(
                     path=str(base.with_suffix(".png")),
                     full_page=True,
                     mask=[window.locator(selector) for selector in _MASKED_SELECTORS],
                 )
-            base.with_suffix(".html").write_text(redact(window.content()), encoding="utf-8")
-            snapshot = redact(window.locator("body").aria_snapshot())
+            html, snapshot = _page_text(window, token)
+            base.with_suffix(".html").write_text(html, encoding="utf-8")
             base.with_suffix(".aria.txt").write_text(snapshot, encoding="utf-8")
             lines.append(
                 f"window {index} ({window.url}) accessibility snapshot:\n{snapshot[:4000]}"
