@@ -18,6 +18,7 @@ from vip_tests.workbench.pages.rstudio_git_pane import (
     credential_helper_setup,
     credential_helper_teardown,
     open_project_expr,
+    restore_save_workspace_expr,
     save_snapshot,
 )
 
@@ -115,6 +116,15 @@ class TestOpenProjectExpr:
     def test_never_saves_the_workspace_first(self):
         expr = open_project_expr("/tmp/x")
         assert expr.index("save_workspace") < expr.index("openProject")
+
+    def test_restores_the_preference_by_name(self):
+        expr = restore_save_workspace_expr("ask")
+        assert "writeRStudioPreference('save_workspace', 'ask')" in expr
+
+    @pytest.mark.parametrize("value", ["", "ask'); quit('", "Error in x"])
+    def test_refuses_a_value_that_is_not_a_preference(self, value):
+        with pytest.raises(ValueError, match="unexpected save_workspace"):
+            restore_save_workspace_expr(value)
 
     def test_escapes_quotes_and_backslashes(self):
         expr = open_project_expr('/tmp/a"b\\c')

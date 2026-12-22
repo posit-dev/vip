@@ -100,10 +100,23 @@ def credential_helper_teardown(clone_dir: str, url: str) -> str:
     return f"git -C {clone_dir} config --unset-all {key}; rm -f {clone_dir}/{TOKEN_FILE}"
 
 
+# The R expression that prints the user's `save_workspace` preference.
+READ_SAVE_WORKSPACE_EXPR = "cat(.rs.api.readRStudioPreference('save_workspace', 'ask'))"
+
+
+def restore_save_workspace_expr(value: str) -> str:
+    """Return the R expression that sets the ``save_workspace`` preference back to *value*."""
+    if not re.fullmatch(r"[a-z]+", value):
+        raise ValueError(f"unexpected save_workspace preference: {value!r}")
+    return f"invisible(.rs.api.writeRStudioPreference('save_workspace', '{value}'))"
+
+
 def open_project_expr(path: str) -> str:
     """Return the R expression that opens *path* as an RStudio project.
 
-    Never saving the workspace keeps the restart from stopping on a save prompt.
+    Never saving the workspace keeps the restart from stopping on a save prompt. The preference
+    is the user's and outlives the session, so the caller reads it first with
+    ``READ_SAVE_WORKSPACE_EXPR`` and puts it back with ``restore_save_workspace_expr``.
     RStudio creates an ``.Rproj`` file in *path* when it has none. The call only
     requests the switch; the session restarts after it returns.
     """

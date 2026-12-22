@@ -16,6 +16,9 @@ class _FakeLocator:
     def __init__(self, texts):
         self._texts = texts
 
+    def count(self):
+        return len(self._texts)
+
     def all_inner_texts(self):
         if isinstance(self._texts, Exception):
             raise self._texts
@@ -119,3 +122,15 @@ def test_a_step_that_used_a_credential_saves_no_screenshot_even_without_the_env_
     monkeypatch.delenv("VIP_GIT_TOKEN", raising=False)
     out = git_diagnostics.save_terminal_diagnostics(_FakePage(), "push", "git push")
     assert not (out / "page.png").exists()
+
+
+def test_a_step_that_used_a_credential_saves_no_rendered_text(tmp_path, monkeypatch):
+    monkeypatch.setenv("VIP_DIAGNOSTICS_DIR", str(tmp_path))
+    # A terminal wraps a long token across rows, where no exact match can find it.
+    page = _FakePage(
+        {".xterm-rows": ["VIP_GIT_TOKEN=s3c", "ret"], ".tabs-container .tab .label-name": ["a.py"]}
+    )
+    out = git_diagnostics.save_terminal_diagnostics(page, "push", "git push")
+    data = json.loads((out / "snapshot.json").read_text(encoding="utf-8"))
+    assert data["xterm_rows"] == "2 element(s), text not saved"
+    assert data["open_tabs"] == ["a.py"]
