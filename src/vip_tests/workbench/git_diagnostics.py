@@ -50,8 +50,9 @@ _TOKEN_URL = re.compile(r"(x-token-auth:)[^@\s'\"]+(@)")
 _TOKEN_ENV = re.compile(r"(VIP_GIT_TOKEN=)('[^']*'|\S+)")
 
 
-# The base64 output tails in a push plan's result line, which can encode the token.
-_RESULT_TAIL = re.compile(r"[A-Za-z0-9+/=]+(?=;;)")
+# The base64 output tails in a push plan's result line, which can encode the token. The
+# lookbehind keeps the search linear on a long base64 run, such as an image embedded in HTML.
+_RESULT_TAIL = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/=]+(?=;;)")
 
 
 def redact(text: str, token: str = "") -> str:

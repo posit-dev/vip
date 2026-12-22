@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -163,3 +164,10 @@ def test_the_snapshot_and_the_error_hide_a_token_that_is_only_in_the_config(tmp_
     assert "cfg-s3cret" not in str(caught.value)
     (saved,) = tmp_path.glob("*-push-*/snapshot.json")
     assert "cfg-s3cret" not in saved.read_text(encoding="utf-8")
+
+
+def test_redact_stays_fast_on_a_long_base64_run():
+    text = "A" * 400_000
+    started = time.monotonic()
+    assert git_diagnostics.redact(text) == text
+    assert time.monotonic() - started < 5
