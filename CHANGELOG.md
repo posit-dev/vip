@@ -3,6 +3,31 @@
 > Starting with `2026.7.0`, VIP moves from semantic versioning to calendar versioning (`YYYY.M.PATCH`, e.g. `2026.7.3`), cut on a weekly Thursday train rather than on every merge -- see `docs/development.md` ("Versioning and the release cadence") for the rule and the rationale. If you pin `posit-vip~=0.58` or `posit-vip<1.0`, that pin will stop matching new releases: `2026.7.0` satisfies neither constraint, so resolvers will silently stop selecting updates rather than erroring. Widen the pin (e.g. `posit-vip>=0.58`) to keep receiving releases.
 
 
+## v2026.12.3 (2026-12-24)
+
+### Bug Fixes
+
+- **auth**: Sign in to Workbench by form under LDAP; add LDAP CI lane ([#900](https://github.com/posit-dev/vip/pull/900), [`abdaf04`](https://github.com/posit-dev/vip/commit/abdaf046569124b006136d65d715ae4e0901402f))
+
+- **verify**: Check only the Connect API key under --smoke ([#892](https://github.com/posit-dev/vip/pull/892), [`0393a23`](https://github.com/posit-dev/vip/commit/0393a234685236a6e4d7dd670adeedd754e00885))
+
+### Continuous Integration
+
+- **connect**: Run the HTTPS and SSL suites behind a TLS proxy ([#894](https://github.com/posit-dev/vip/pull/894), [`5edf222`](https://github.com/posit-dev/vip/commit/5edf222e01af081728de9c0a13d3567860647e1e))
+
+### Features
+
+- **connect**: Test OAuth integrations and viewer token exchange ([#898](https://github.com/posit-dev/vip/pull/898), [`3e0c68b`](https://github.com/posit-dev/vip/commit/3e0c68bef59ead506db89563fba6556c84409bdb))
+
+- **connect**: Verify scheduled content renders on its own ([#893](https://github.com/posit-dev/vip/pull/893), [`a2efea1`](https://github.com/posit-dev/vip/commit/a2efea1efdcf0834d1f90424f090b33544801e98))
+
+### Testing
+
+- **connect**: Render a Quarto PDF with LuaLaTeX on Connect ([#896](https://github.com/posit-dev/vip/pull/896), [`5380d85`](https://github.com/posit-dev/vip/commit/5380d8574bbbf32551f59d80cd04b899daf21c52))
+
+- **workbench**: Render a Quarto PDF with LuaLaTeX in a session ([#897](https://github.com/posit-dev/vip/pull/897), [`6611a9c`](https://github.com/posit-dev/vip/commit/6611a9cd76390b9ea84f64de9d118fa12403593c))
+
+
 ## v2026.12.2 (2026-12-17)
 
 ### Bug Fixes
