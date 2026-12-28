@@ -29,6 +29,8 @@ class _FakePage:
         self.click_kwargs: list[dict] = []
         self._clicks_needed = clicks_needed
         self.reloads = 0
+        self.gotos: list[str] = []
+        self.clicks_at_goto: list[int] = []
         self.context = MagicMock()
         self.context.pages = [self, *[MagicMock(url=u) for u in tabs]]
         self.selectors: list[str] = []
@@ -51,6 +53,10 @@ class _FakePage:
         if not predicate(self.url):
             raise PlaywrightTimeoutError(f"Timeout {timeout}ms exceeded.")
 
+    def goto(self, url, **kwargs):
+        self.gotos.append(url)
+        self.clicks_at_goto.append(self.clicks)
+
     def reload(self, **kwargs):
         self.reloads += 1
 
@@ -70,6 +76,7 @@ def test_navigates_on_first_click_without_warning(caplog):
     with caplog.at_level("WARNING"):
         join_session(page, _NAME)
     assert page.clicks == 1
+    assert page.gotos == []
     assert caplog.text == ""
 
 
@@ -93,6 +100,30 @@ def test_retries_once_and_warns_visibly(caplog):
     assert page.clicks == 2
     assert "retrying" in caplog.text
     assert _NAME in caplog.text
+
+
+def test_the_retry_loads_the_homepage_before_clicking_again():
+    """A second click waits for the first, unanswered navigation, so that has to be dropped."""
+    page = _FakePage(clicks_needed=2)
+    with pytest.warns(UserWarning, match="retrying"):
+        join_session(page, _NAME)
+    assert page.gotos == [_HOMEPAGE_URL]
+    assert page.clicks_at_goto == [1]
+
+
+def test_a_homepage_that_does_not_load_again_fails_with_the_join_message():
+    page = _FakePage(clicks_needed=2)
+
+    def goto(url, **kwargs):
+        raise PlaywrightTimeoutError("Timeout 15000ms exceeded.")
+
+    page.goto = goto
+    with (
+        pytest.warns(UserWarning, match="retrying"),
+        pytest.raises(AssertionError, match="never entered the session"),
+    ):
+        join_session(page, _NAME)
+    assert page.clicks == 1
 
 
 def test_fails_with_url_and_open_tabs_when_it_never_navigates():

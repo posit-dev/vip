@@ -330,7 +330,7 @@ class GitTestConfig:
 
     clone_url: str = ""
     auth_method: str = "https-token"  # "https-token" or "none" (anonymous clone)
-    token: str = ""
+    token: str = field(default="", repr=False)
     # True only for the default WorkbenchConfig.from_dict fills in when vip.toml has
     # no [workbench.git_test] block, so the deployment declared nothing about Git.
     synthesized: bool = False

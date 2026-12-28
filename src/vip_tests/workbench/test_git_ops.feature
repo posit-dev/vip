@@ -57,13 +57,13 @@ Feature: Git operations from Workbench sessions
     Then the cloned repository directory exists
 
   @proves_workbench_git_push
-  Scenario: Create a branch, commit, and push from Positron terminal
+  Scenario: Create a branch, commit, and push from a Positron session
     Given the Git test config is available
     And the Git test config supports pushing
     And Workbench is accessible and I am logged in
     When I launch a Positron session
-    And I clone the repository in the Positron terminal
-    And I create a branch and commit a file in the Positron terminal
-    And I push the branch from the Positron terminal
+    And I clone the repository in the Positron session
+    And I create a branch and commit a file in the Positron session
+    And I push the branch from the Positron session
     Then the pushed branch exists on the remote
-    And I delete the pushed branch from the Positron terminal
+    And I delete the pushed branch from the Positron session

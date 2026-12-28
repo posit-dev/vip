@@ -351,6 +351,20 @@ def _click_join_and_wait(page: Page, link: Locator, navigation_timeout: int) -> 
     return True
 
 
+def _reload_homepage_and_click_join(page: Page, link: Locator, navigation_timeout: int) -> bool:
+    """Load the homepage again, then click *link*; return True once inside the session.
+
+    Workbench 2026.12 sometimes never answers the first request for an Active session's
+    page. Playwright holds a second click until that navigation finishes, so the page has
+    to abandon it first; a new request is then answered.
+    """
+    try:
+        page.goto(page.url, wait_until="commit", timeout=navigation_timeout)
+    except PlaywrightTimeoutError:
+        return False
+    return _click_join_and_wait(page, link, navigation_timeout)
+
+
 def join_session(
     page: Page,
     session_name: str,
@@ -362,8 +376,8 @@ def join_session(
 ) -> None:
     """Wait for *session_name* to be Active, join it, and confirm the browser is inside it.
 
-    Retries the click once (with a visible warning) if the browser stays on the
-    homepage, then raises ``AssertionError`` naming the page URL and every open
+    Reloads the homepage and retries the click once (with a visible warning) if the
+    browser stays on the homepage, then raises ``AssertionError`` naming the page URL and every open
     tab. Pass ``reload=True`` after a resume, where the homepage does not
     refresh itself. Returns immediately if the browser is already inside a
     session.
@@ -392,11 +406,14 @@ def join_session(
         return
     message = (
         f"Join link for {session_name!r} did not navigate into the session within "
-        f"{navigation_timeout}ms; retrying the click once (page url={page.url})"
+        f"{navigation_timeout}ms; reloading the homepage and retrying the click once "
+        f"(page url={page.url})"
     )
     warnings.warn(message, stacklevel=2)
     logger.warning(message)
-    if _navigated_into_session(page.url) or _click_join_and_wait(page, link, navigation_timeout):
+    if _navigated_into_session(page.url) or _reload_homepage_and_click_join(
+        page, link, navigation_timeout
+    ):
         return
     raise AssertionError(
         f"Clicked the join link for {session_name!r} twice but the browser never "
